@@ -42,6 +42,8 @@ stage
   on pass say "xargs превращает список строк в команды. Сотня архивов — две команды, а не сотня."
   hint output "filename not matched" say "unzip берёт один архив, а остальные имена считает файлами внутри него. Каждому архиву — своя команда."
   hint output "not in gzip format" say "Расширение .unknown_archive врёт. Спроси у системы, что это за файлы на самом деле: file."
+  hint output "End-of-central-directory" say "unzip не может вскрыть эти файлы — расширение .unknown_archive врёт. Спроси у системы, что они на самом деле: file."
+  hint output "replace file" say "unzip ждёт ответа на «replace …?», но ответить нельзя: stdin занят конвейером. Ключ -o — «заменяй, не спрашивая»."
   hint tries 5 say "Что выдаст ls | grep .zip? А теперь — сделать с каждой строкой unzip."
   hint tries 10 say "man xargs — ищи ключ -I."
   hint tries 15 say "Файлы легли в archives? Нужен домашний каталог: запускай из ~ с путём archives/…, или unzip -d, tar -C."
