@@ -47,7 +47,39 @@ if id "$user" >/dev/null 2>&1; then
             *)   gpasswd -a "$user" sudo >/dev/null 2>&1 ;;
         esac
     fi
-    su --whitelist-environment=HP_PORT,LANG - "$user" -s /usr/local/sbin/hp-bash
+    # The login itself. On an x86 host `su - <user> -s hp-bash` is the battle-tested path
+    # (a real interactive login shell; as root, no password). But under an x86 EMULATOR the
+    # same su can die before any shell starts: on a Mac VM with Rosetta (2026-11-20) root's
+    # su failed at once with «Authentication failure» -- PAM broke inside the translated
+    # binary, not a wrong password -- and hp-console powered the machine straight off, the
+    # student never reaching a prompt. nspawn_emulation_args() bind-mounts the service.d/
+    # hp-emulated.conf marker only when emulating; with it up, log in through runuser (the
+    # same util-linux code minus pam_authenticate), and if that dies too, setpriv opens the
+    # session with no PAM anywhere. hp-bash marks a session that truly started in
+    # /run/hp/login: a nonzero exit WITH the mark is the student's own `exit 1` (power off,
+    # no second login); WITHOUT it the login itself failed -- try the next way.
+    rm -f /run/hp/login
+    # setpriv -- the very last resort: change uid/gid and run the login shell directly, no
+    # PAM anywhere. A login env by hand (HOME/USER/LOGNAME/PATH as su -l would set them) and
+    # started in the user's home, so the prompt reads ~, not /. NOT exec'd: unlike su/runuser,
+    # which wait for their child shell, a bare setpriv IS this process once exec'd -- and then
+    # nobody would be left to power the machine off when the session ends.
+    _login_direct() {
+        home=$(getent passwd "$1" | cut -d: -f6)
+        cd "${home:-/}" 2>/dev/null || cd /
+        setpriv --reuid="$1" --regid="$1" --init-groups --inh-caps=-all \
+            env HOME="${home:-/}" USER="$1" LOGNAME="$1" SHELL=/usr/local/sbin/hp-bash \
+                TERM="${TERM:-linux}" LANG=C.UTF-8 \
+                PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+                HP_PORT="${HP_PORT-}" /usr/local/sbin/hp-bash
+    }
+    if [ -e /etc/systemd/system/service.d/hp-emulated.conf ] && command -v runuser >/dev/null 2>&1; then
+        runuser --whitelist-environment=HP_PORT,LANG - "$user" -s /usr/local/sbin/hp-bash \
+            || [ -f /run/hp/login ] \
+            || _login_direct "$user"
+    else
+        su --whitelist-environment=HP_PORT,LANG - "$user" -s /usr/local/sbin/hp-bash
+    fi
 else
     /usr/local/sbin/hp-bash   # unknown user: fall back to a root shell
 fi

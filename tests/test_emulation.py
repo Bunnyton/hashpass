@@ -180,6 +180,48 @@ def test_the_report_unit_never_fails_and_checks_man() -> None:
 
 
 @pytest.mark.tier1
+def test_the_report_probes_root_login_through_pam() -> None:
+    """
+    Every emulated report keeps the su/runuser pair visible.
+
+    Root logging in as the console user is normally passwordless (pam_rootok); Rosetta
+    broke exactly that (2026-11-20).
+    """
+    script = (Path(__file__).parents[1] / "src/hashpass/emulated/hp-emulated-report.sh").read_text(encoding="utf-8")
+    assert "## login" in script and "su - " in script and "runuser - " in script
+    assert "timeout 10" in script                     # a broken PAM must not hang the report
+
+
+@pytest.mark.tier1
+def test_hp_console_logs_in_without_pam_auth_under_emulation() -> None:
+    """
+    Under the emulation marker the console logs in with no PAM authentication.
+
+    Mac VM with Rosetta (2026-11-20): root's su died at once with «Authentication failure»
+    -- PAM broke inside the translated binary -- and hp-console powered the machine
+    straight off, the student never reaching a prompt. Under the hp-emulated.conf marker
+    (bind-mounted only when emulating) the console logs in through runuser (the same
+    util-linux code minus pam_authenticate), with setpriv (no PAM at all) as the last
+    resort; on x86 it stays su.
+    """
+    rt = Path(__file__).parents[1] / "src/hashpass/runtime"
+    console = (rt / "usr/local/sbin/hp-console").read_text(encoding="utf-8")
+    assert "su --whitelist-environment=HP_PORT,LANG" in console          # the x86 path unchanged
+    marker = console.split("/etc/systemd/system/service.d/hp-emulated.conf", 1)[1]
+    assert "runuser --whitelist-environment=HP_PORT,LANG" in marker     # emulation: no pam_authenticate
+    assert '|| _login_direct "$user"' in marker                         # then setpriv, no PAM at all
+    assert "setpriv --reuid=" in console and "env HOME=" in console     # the direct login itself
+    # ...but only a login that never STARTED a session falls through to the next way: hp-bash
+    # marks a real session in /run/hp/login, so the student's own `exit 1` powers off, not a
+    # second login.
+    assert "rm -f /run/hp/login" in console and "[ -f /run/hp/login ]" in marker
+    assert "/run/hp/login" in (rt / "usr/local/sbin/hp-bash").read_text(encoding="utf-8")
+    import subprocess  # noqa: PLC0415  -- a comment-only edit must never leave it unparseable
+    for script in ("usr/local/sbin/hp-console", "usr/local/sbin/hp-bash"):
+        subprocess.run(["sh", "-n", str(rt / script)], check=True, capture_output=True)
+
+
+@pytest.mark.tier1
 def test_the_report_is_kept_on_the_host_with_its_page_size(tmp_path, capsys) -> None:
     """The rootfs is gone after the console exits -- the report is copied out, host page size added."""
     from hashpass.cli import _say_failed_under_emulation  # noqa: PLC0415
