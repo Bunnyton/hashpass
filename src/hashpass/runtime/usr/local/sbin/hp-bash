@@ -18,6 +18,11 @@
 # but with the intro banner shown and the grade hooks skipped.
 # Belt and braces for the locale (see hp-console): readline reads it at startup.
 export LANG="${LANG:-C.UTF-8}"
+# Mark that this login shell REALLY started (hp-console checks /run/hp/login after the
+# login command returns: no mark + nonzero exit means su/runuser died before the session --
+# under an x86 emulator PAM inside the translated binary can fail exactly that way (Rosetta,
+# 2026-11-20) -- and hp-console then tries the next login way instead of powering off).
+: > /run/hp/login 2>/dev/null || true
 if [ -n "$HP_PORT" ] && command -v script >/dev/null 2>&1; then
     log=/run/hp/typescript          # tmpfs, outside $HOME (see hp-console)
     : > "$log" 2>/dev/null || true
