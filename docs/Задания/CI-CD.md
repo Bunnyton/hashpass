@@ -28,4 +28,4 @@ done
 hashpass run bunnyton/cicd-hooks:1
 ```
 
-Порядок трёх блоков курса `bunnyton/ci-cd` задан в [deploy.sh](../../content/tasks/deploy.sh). Название для каталога — **CI/CD**.
+Практикумы входят в блок **CI/CD** курса [Linux Advanced](https://hashpass.pro:8080/c/bunnyton/linux-advanced). Порядок заданий задан в [deploy.sh](../../content/tasks/deploy.sh).

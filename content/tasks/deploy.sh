@@ -56,13 +56,11 @@ BLOCKS=(
     'bunnyton/git | Git — pull request: git-pr git-pr-conflict git-pr-review'
     'bunnyton/linux-advanced | Сборка пакетов: pkg-deb pkg-debsrc pkg-rpm pkg-arch pkg-appimage pkg-snap pkg-flatpak'
     'bunnyton/linux-advanced | Модули ядра: kmod-hello kmod-param kmod-chardev kmod-shout kmod-oops kmod-autoload'
+    'bunnyton/linux-advanced | CI/CD: cicd-hooks cicd-write-hook cicd-check-hook cicd-share-hooks cicd-index cicd-tests cicd-sast cicd-gate cicd-release'
     'bunnyton/docker | Docker: docker-run docker-web docker-ports docker-volume docker-db docker-build docker-layers'
     'bunnyton/docker | Docker — глубже: docker-debug docker-network docker-compose docker-multistage docker-registry'
     'bunnyton/docker | Docker — под капотом: docker-inside docker-limits docker-caps'
     'bunnyton/docker | Docker Compose: compose-health compose-config compose-scale'
-    'bunnyton/ci-cd | Git-хуки: cicd-hooks cicd-write-hook cicd-check-hook cicd-share-hooks cicd-index'
-    'bunnyton/ci-cd | Проверки проекта: cicd-tests cicd-sast'
-    'bunnyton/ci-cd | Интеграция и развёртывание: cicd-gate cicd-release'
     'bunnyton/linux | Призы: star-wars moria'
     'bunnyton/linux | Архив: first-steps showcase'
 )
@@ -101,7 +99,11 @@ for name in "${TASKS[@]}"; do
         cd "$name"
         hashpass build Taskfile
         if [[ -z "$DRY" ]]; then
-            hashpass push "$USER_LOGIN/$image_ref" --public $FORCE
+            visibility=--public
+            if [[ "${COURSE_OF[$name]}" == bunnyton/linux-advanced && "${BLOCK_OF[$name]}" == CI/CD ]]; then
+                visibility=--private
+            fi
+            hashpass push "$USER_LOGIN/$image_ref" "$visibility" $FORCE
         fi
     )
 done
@@ -109,11 +111,6 @@ done
 [[ -n "$DRY" ]] && { echo; echo "собрано, на пул ничего не отправлено"; exit 0; }
 echo
 echo "── раскладка по курсам ──"
-# Новый курс создаём один раз при раскладке, с названием для каталога.
-courses=$(hashpass course)
-if [[ "$USER_LOGIN" == bunnyton ]] && ! awk '$1 == "bunnyton/ci-cd" { found=1 } END { exit !found }' <<< "$courses"; then
-    hashpass course new ci-cd --title 'CI/CD' --private
-fi
 for line in "${BLOCKS[@]}"; do
     c="${line%% | *}"; block="${line#* | }"; title="${block%%:*}"
     read -r -a names <<< "${block#*:}"
