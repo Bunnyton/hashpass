@@ -1,8 +1,7 @@
 image cicd-index:1
-from cicd-hooks:1
-user student
-copy data/note.txt /home/student/lab4/note.txt
-run cd /home/student/lab4 && runuser -u student -- git config core.hooksPath .githooks && runuser -u student -- git add note.txt && runuser -u student -- git commit -qm 'Add duty note'
+from cicd-share-hooks:1
+run cd /home/student/lab4 && runuser -u student -- mkdir .githooks && runuser -u student -- cp .git/hooks/pre-commit .git/hooks/post-commit .githooks/ && runuser -u student -- git add .githooks && runuser -u student -- git commit -qm 'Share team hooks' && runuser -u student -- git config core.hooksPath .githooks
+run cd /home/student && runuser -u student -- git clone -q lab4 relay-review && cd relay-review && runuser -u student -- git config core.hooksPath .githooks && runuser -u student -- git commit -q --allow-empty -m 'Первый день коллеги'
 hidden hp
 settings
   pager on
@@ -11,9 +10,23 @@ say "Дежурный хранит настройки в локальном .env
 read brief.md
 
 stage
+  say "Подготовь к коммиту пробный .env со строкой MODE=demo и выведи его имя из индекса"
+  solve:
+    cd /home/student/lab4
+    echo MODE=demo > .env
+    git add .env
+    git ls-files --error-unmatch -- .env
+  accept cmd "git ls-files" ok
+  accept output "(?m)^\.env$"
+  check exec runuser -u student -- git -C /home/student/lab4 show :.env | grep -Fxq MODE=demo
+  on pass say "Хук может проверить этот список до записи истории. Учебное значение пока хранится только в файле и индексе."
+
+stage
+  on enter read guard.md
   say "Дополни хук в ~/lab4 и сохрани его в Git. Коммит должен блокироваться, когда корневой .env есть в индексе, и по-прежнему проверять пробелы"
   solve:
     cd /home/student/lab4
+    git restore --staged .env
     sed -i '2i if git ls-files --error-unmatch -- .env >/dev/null 2>\&1; then echo "Убери .env из индекса" >\&2; exit 1; fi' .githooks/pre-commit
     git add .githooks/pre-commit
     git commit -qm 'Guard local settings'

@@ -1,0 +1,50 @@
+image cicd-share-hooks:1
+from cicd-check-hook:1
+user student
+copy data/local-pre-commit /home/student/lab4/.git/hooks/pre-commit
+copy data/note.txt /home/student/lab4/note.txt
+run cd /home/student/lab4 && chmod 755 .git/hooks/pre-commit && runuser -u student -- git add note.txt && runuser -u student -- git commit -qm 'Add duty note'
+hidden hp
+settings
+  pager on
+
+say "У дежурного работают два хука. Коллега получил исходники и хочет те же уведомления и проверки."
+read brief.md
+
+stage
+  say "Создай в ~/lab4 каталог .githooks и сохрани оба своих исполняемых хука в истории проекта под их именами событий"
+  solve:
+    cd /home/student/lab4
+    mkdir -p .githooks
+    cp .git/hooks/pre-commit .git/hooks/post-commit .githooks/
+    git add .githooks
+    git commit -qm 'Share team hooks'
+  check exec tracked
+  hint tries 5 say "Какие файлы увидит коллега, если откроет последний коммит?"
+  on pass say "В новом клоне файлы скриптов теперь появятся вместе с проектом."
+
+stage
+  say "Переключи Git этой рабочей копии на .githooks, чтобы оба события вызывали общие скрипты"
+  on enter read connect.md
+  solve git -C /home/student/lab4 config core.hooksPath .githooks
+  check exec trial
+  hint tries 5 say "Где Git этой копии сейчас ищет исполняемые обработчики?"
+  on pass say "Теперь правку общей проверки можно обсудить в ревью, а затем получить вместе с остальным кодом."
+
+stage
+  say "Создай копию проекта в ~/relay-review, подключи в ней общие хуки и покажи в её журнале тему нового коммита"
+  on enter read clone.md
+  solve:
+    cd /home/student
+    git clone lab4 relay-review
+    cd relay-review
+    git config core.hooksPath .githooks
+    git commit --allow-empty -qm 'Первый день коллеги'
+    cat .git/changes.log
+  accept cmd "cat" ok
+  accept cmd "tail" ok
+  check exec peer
+  hint tries 5 say "В какой рабочей копии ты менял настройку каталога?"
+  on pass say "Теперь у коллеги своя история локальных запусков и та же проверка перед коммитом."
+
+exec finale

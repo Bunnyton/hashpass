@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+g() { runuser -u student -- git "$@"; }
+before=$(g rev-parse HEAD)
+if g commit --allow-empty -qm 'Проба' ; then exit 1; fi
+test "$(g rev-parse HEAD)" = "$before"

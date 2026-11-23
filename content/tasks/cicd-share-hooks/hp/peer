@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+peer=/home/student/relay-review
+g() { runuser -u student -- git -C "$peer" "$@"; }
+source_head=$(runuser -u student -- git -C /home/student/lab4 rev-parse HEAD)
+test "$(g rev-parse refs/remotes/origin/main)" = "$source_head"
+g merge-base --is-ancestor "$source_head" HEAD
+test "$(g rev-parse HEAD)" != "$source_head"
+test "$(g config --local core.hooksPath)" = .githooks
+subject=$(g log -1 --format=%s)
+test "$(tail -1 "$peer/.git/changes.log")" = "$subject"
+printf '%s\n' "$HP_LAST_OUT" | grep -Fxq -- "$subject"

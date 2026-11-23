@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+for path in src/logsearch.py tests/test_search.py ci/security.yml data/events.log; do
+    runuser -u student -- git cat-file -e "HEAD:$path"
+done

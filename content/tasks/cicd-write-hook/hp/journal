@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+rm -f .git/changes.log
+for subject in 'Проба утром' 'Проба вечером'; do
+    runuser -u student -- git commit --allow-empty -qm "$subject"
+done
+printf '%s\n' 'Проба утром' 'Проба вечером' | cmp - .git/changes.log

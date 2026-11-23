@@ -1,0 +1,51 @@
+image cicd-check-hook:1
+from cicd-write-hook:1
+user student
+copy data/post-commit /home/student/lab4/.git/hooks/post-commit
+run cd /home/student/lab4 && chmod 755 .git/hooks/post-commit && runuser -u student -- git commit -q --allow-empty -m 'Смена началась' && runuser -u student -- git commit -q --allow-empty -m 'Смена закончилась'
+hidden hp
+settings
+  pager on
+
+say "Журнал умеет рассказать о готовом снимке. Теперь дежурный хочет уметь остановить коммит до записи."
+read brief.md
+
+stage
+  say "Создай хук до коммита, который напечатает «Пауза» и остановит пробный коммит. Попробуй сделать коммит и увидь отказ"
+  solve:
+    cd /home/student/lab4
+    printf '%s\n' '#!/bin/sh' 'echo Пауза' 'exit 1' > .git/hooks/pre-commit
+    chmod +x .git/hooks/pre-commit
+    ! git commit --allow-empty -m 'Проба паузы'
+  accept cmd "git commit"
+  accept output "(?m)^Пауза$"
+  check exec refuses
+  hint output "not set as executable" say "Какое право ты давал скрипту уведомления?"
+  on pass say "Имя файла выбрало момент запуска, а ненулевой код остановил Git. В журнале post-commit эта попытка тоже не появилась."
+
+stage
+  say "Замени постоянный запрет проверкой пробелов. Добавь note.txt с пробелом в конце строки и получи от хука указание на строку ошибки"
+  on enter read whitespace.md
+  solve:
+    cd /home/student/lab4
+    printf '%s\n' '#!/bin/sh' 'git diff --cached --check' > .git/hooks/pre-commit
+    printf 'note \n' > note.txt
+    git add note.txt
+    ! git commit -m note
+  accept cmd "git commit"
+  accept output "trailing whitespace"
+  on pass say "Файл остался в индексе. Git показал строку, которую нужно поправить перед следующей попыткой."
+
+stage
+  say "Убери лишний пробел и сохрани исправленную заметку в истории"
+  solve:
+    cd /home/student/lab4
+    sed -i 's/ *$//' note.txt
+    git add note.txt
+    git commit -qm note
+  check exec saved
+  on enter read retry.md
+  hint tries 5 say "Что попало в индекс после правки файла?"
+  on pass say "Теперь коллега увидит в истории уже чистую версию строки."
+
+exec finale

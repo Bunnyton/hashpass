@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+g() { runuser -u student -- git "$@"; }
+for event in pre-commit post-commit; do
+    test "$(g ls-tree HEAD -- ".githooks/$event" | cut -d' ' -f1)" = 100755
+    g show "HEAD:.githooks/$event" | cmp - ".git/hooks/$event"
+done

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+g() { runuser -u student -- git "$@"; }
+test "$(g rev-list --count HEAD)" -ge 4
+test "$(g log -1 --format=%s)" != "$(g log -1 --format=%s HEAD^)"
+expected=$(g log -2 --reverse --format=%s)
+test "$(tail -n 2 .git/changes.log)" = "$expected"

@@ -60,7 +60,7 @@ BLOCKS=(
     'bunnyton/docker | Docker — глубже: docker-debug docker-network docker-compose docker-multistage docker-registry'
     'bunnyton/docker | Docker — под капотом: docker-inside docker-limits docker-caps'
     'bunnyton/docker | Docker Compose: compose-health compose-config compose-scale'
-    'bunnyton/ci-cd | Git-хуки: cicd-hooks cicd-index'
+    'bunnyton/ci-cd | Git-хуки: cicd-hooks cicd-write-hook cicd-check-hook cicd-share-hooks cicd-index'
     'bunnyton/ci-cd | Проверки проекта: cicd-tests cicd-sast'
     'bunnyton/ci-cd | Интеграция и развёртывание: cicd-gate cicd-release'
     'bunnyton/linux | Призы: star-wars moria'

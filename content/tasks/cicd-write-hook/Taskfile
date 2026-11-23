@@ -1,0 +1,42 @@
+image cicd-write-hook:1
+from cicd-hooks:1
+run cd /home/student/lab4 && runuser -u student -- git init && runuser -u student -- git config pager.log false && runuser -u student -- git add . && runuser -u student -- git commit -qm 'Первый снимок' && install -o student -g student -m 755 /home/student/bell .git/hooks/post-commit && runuser -u student -- git commit -q --allow-empty -m 'Проверка уведомления'
+hidden hp
+settings
+  pager on
+
+say "Терминал закрыли вместе с сообщением. Дежурному нужен журнал, который можно открыть завтра."
+read brief.md
+
+stage
+  say "Выведи только тему последнего коммита проекта ~/lab4"
+  solve cd /home/student/lab4 && git log -1 --format=%s
+  accept cmd "git log" ok
+  observe output
+  on pass say "Тему подставляет Git. После следующего коммита та же команда вернёт уже другую строку."
+
+stage
+  say "Перепиши post-commit своими руками. После каждого коммита он должен дописывать его тему в .git/changes.log"
+  on enter read write.md
+  solve:
+    cd /home/student/lab4
+    printf '%s\n' '#!/bin/sh' 'git log -1 --format=%s >> .git/changes.log' > .git/hooks/post-commit
+  check exec journal
+  hint tries 5 say "Если сделать запись дважды, сохранятся ли в файле обе строки?"
+  on pass say "Уведомление превратилось в инструмент дежурного. Теперь можно проверить его на своей истории."
+
+stage
+  say "Создай два пробных коммита с разными темами и открой журнал, чтобы увидеть обе темы по порядку"
+  on enter read trace.md
+  solve:
+    cd /home/student/lab4
+    git commit --allow-empty -qm 'Смена началась'
+    git commit --allow-empty -qm 'Смена закончилась'
+    cat .git/changes.log
+  check exec history
+  accept cmd "cat /home/student/lab4/.git/changes.log" ok
+  accept cmd "tail /home/student/lab4/.git/changes.log" ok
+  accept output "(?m)^.+\r?\n.+"
+  on pass say "Каждый коммит вызвал скрипт один раз. Обе записи переживут закрытие терминала."
+
+exec finale

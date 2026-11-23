@@ -10,3 +10,4 @@ if g commit -qm bad; then exit 1; fi
 printf 'line\n' > hook-trial.txt
 g add hook-trial.txt
 g commit -qm clean
+test "$(tail -1 .git/changes.log)" = clean

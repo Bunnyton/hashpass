@@ -1,47 +1,66 @@
 image cicd-hooks:1
 from 4istBorw/devsecops-lab4:1_v2
 
-# Сначала знакомимся с локальной копией. Сервер подключится позднее.
-run rm /srv/lab4-remote.git/hooks/pre-receive /srv/lab4-remote.git/hooks/post-receive
-copy data/pre-commit /home/student/lab4/.githooks/pre-commit
-run cd /home/student/lab4 && chown -R student:student .githooks && chmod 755 .githooks/pre-commit && runuser -u student -- git add .githooks && runuser -u student -- git commit -qm 'Share whitespace check'
-
+# В образе лабораторной уже есть инструменты и исходники. Историю начинает студент.
+run cd /home/student/lab4 && rm -rf .git && mv ci/pipeline.sh /usr/local/share/lab4-pipeline.sh && rm /srv/lab4-remote.git/hooks/pre-receive /srv/lab4-remote.git/hooks/post-receive
+run runuser -u student -- git config --global init.defaultBranch main && runuser -u student -- git config --global user.name Student && runuser -u student -- git config --global user.email student@lab.invalid
+user student
+copy data/bell /home/student/bell
+run chmod 644 /home/student/bell
 hidden hp
 settings
   pager on
 
-say "В журнале дежурного две строки выглядят одинаково. Git видит лишний пробел."
+say "После каждого сохранения проекта дежурный хочет видеть короткое сообщение. Кто его напечатает?"
 read brief.md
 
 stage
-  say "Подключи каталог .githooks к рабочей копии ~/lab4, чтобы коммит с пробелом в конце добавленной строки останавливался"
-  solve git -C /home/student/lab4 config core.hooksPath .githooks
-  check exec trial
-  hint tries 5 say "В каком каталоге Git этой копии сейчас ищет обработчики событий?"
-  on pass say "Настройка хранится в этой копии, а сам файл хука можно передать всей команде через Git."
+  say "Открой текст ~/bell в терминале и найди команду, которая печатает сообщение"
+  solve cat /home/student/bell
+  accept output "(?m)^echo 'Снимок сохранён'$"
+  on pass say "В файле видны инструкции для оболочки. Посмотрим, что увидит человек, когда она их выполнит."
 
 stage
-  say "Добавь в индекс note.txt со строкой с лишним пробелом и посмотри, как хук остановит твой коммит"
-  on enter read whitespace.md
-  solve:
-    cd /home/student/lab4
-    printf 'note \n' > note.txt
-    git add note.txt
-    ! git commit -m note
-  accept cmd "git commit"
-  accept output "trailing whitespace"
-  on pass say "Файл остался в индексе. Git показал строку, которую нужно поправить перед следующей попыткой."
+  say "Выполни скрипт bell вручную, чтобы он напечатал своё сообщение"
+  solve sh /home/student/bell
+  accept cmd "sh" ok
+  accept cmd "bash" ok
+  accept cmd "bell" ok
+  accept output "(?m)^Снимок сохранён$"
+  hint tries 5 say "Какая программа умеет исполнить строки из текстового файла?"
+  on pass say "Сейчас момент запуска выбрал ты. Посмотрим, что делает сам Git, пока ему никто не поручал запускать bell."
 
 stage
-  say "Убери лишний пробел и сохрани исправленную заметку в истории"
+  say "Начни историю проекта ~/lab4 и сохрани в первом коммите его исходники, тесты, правило и журнал"
+  on enter read snapshot.md
   solve:
     cd /home/student/lab4
-    sed -i 's/ *$//' note.txt
-    git add note.txt
-    git commit -qm note
-  check exec saved
-  on enter read retry.md
-  hint tries 5 say "Что попало в индекс после правки файла?"
-  on pass say "Теперь коллега увидит в истории уже чистую версию строки."
+    git init
+    git add .
+    git commit -m 'Первый снимок'
+  check exec snapshot
+  hint output "not a git repository" say "В каком каталоге ты начал историю и где стоишь сейчас?"
+  on pass say "Git вывел сводку коммита. Сообщение дежурного при этом не появилось."
+
+stage
+  say "Помести копию bell в каталог хуков проекта под именем события после коммита"
+  on enter read event.md
+  solve cp /home/student/bell /home/student/lab4/.git/hooks/post-commit
+  observe /home/student/lab4/.git/hooks/post-commit
+  hint tries 5 say "Какое имя в справке обозначает событие после создания коммита?"
+  on pass say "Имя связывает файл с событием. Осталось разрешить Git запускать этот файл."
+
+stage
+  say "Разреши запуск нового хука и создай пробный коммит, чтобы сообщение появилось автоматически"
+  on enter read execute.md
+  solve:
+    cd /home/student/lab4
+    chmod +x .git/hooks/post-commit
+    git commit --allow-empty -m 'Проверка уведомления'
+  accept cmd "git commit" ok
+  accept output "(?m)^Снимок сохранён$"
+  check exec test -x /home/student/lab4/.git/hooks/post-commit
+  hint output "not set as executable" say "Файл найден. Какого разрешения ему не хватает?"
+  on pass say "Ты вызвал только commit. Вторую программу вызвал Git, когда новый снимок уже появился в истории."
 
 exec finale

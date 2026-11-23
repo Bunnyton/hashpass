@@ -1,5 +1,6 @@
 image cicd-gate:1
 from cicd-sast:1
+run cd /home/student/lab4 && install -o student -g student -m 755 /usr/local/share/lab4-pipeline.sh ci/pipeline.sh && runuser -u student -- git add ci/pipeline.sh && runuser -u student -- git commit -qm 'Add pipeline draft' && runuser -u student -- git remote add origin /srv/lab4-remote.git
 user student
 copy data/pre-receive /srv/lab4-remote.git/hooks/pre-receive
 run chmod 755 /srv/lab4-remote.git/hooks/pre-receive
