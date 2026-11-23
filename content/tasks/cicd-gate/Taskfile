@@ -1,0 +1,41 @@
+image cicd-gate:1
+from cicd-sast:1
+user student
+copy data/pre-receive /srv/lab4-remote.git/hooks/pre-receive
+run chmod 755 /srv/lab4-remote.git/hooks/pre-receive
+run cd /home/student/lab4 && runuser -u student -- sed -i 's/f"grep {query} {LOG_FILE}"/["grep", "-F", "--", query, str(LOG_FILE)]/; s/, shell=True//' src/logsearch.py && runuser -u student -- git commit -qam 'Search for literal text'
+# Коллега принёс новое изменение журнала. Это первый кандидат для сервера.
+run cd /home/student/lab4 && runuser -u student -- sed -i 's/relay online/relay offline/' data/events.log && runuser -u student -- git commit -qam 'Update duty log'
+hidden hp
+settings
+  pager on
+
+say "В общий репозиторий пришла правка журнала. Команде нужен ответ сервера на каждое изменение main."
+read brief.md
+
+stage
+  say "Включи pytest и Semgrep в ci/pipeline.sh, сохрани скрипт в Git и отправь main. Увидь отказ сервера из-за теста на запись о реле"
+  solve:
+    cd /home/student/lab4
+    sed -i '/^# python3 /s/^# //; /^# semgrep /s/^# //' ci/pipeline.sh
+    git commit -qam 'Enable both CI checks'
+    ! git push origin main
+  accept cmd "git push"
+  accept output "FAILED.*test_known_event"
+  check exec rejected
+  hint output "Everything up-to-date" say "Какой коммит сейчас отправляется и где сохранена твоя правка?"
+  on pass say "Сервер сообщил причину отказа. На пустом сервере ветка main появится только после первого успешного push."
+
+stage
+  say "Верни в журнал строку relay online и отправь исправленный коммит. Ветка main на сервере должна указывать на проверенную версию"
+  on enter read accepted.md
+  solve:
+    cd /home/student/lab4
+    sed -i 's/relay offline/relay online/' data/events.log
+    git commit -qam 'Restore relay event'
+    git push origin main
+  check exec accepted
+  hint tries 5 say "Какая версия журнала видна внутри последнего коммита?"
+  on pass say "Теперь коллеги, получившие main, увидят тот же снимок, который прошёл обе проверки."
+
+exec finale

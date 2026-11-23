@@ -60,6 +60,9 @@ BLOCKS=(
     'bunnyton/docker | Docker — глубже: docker-debug docker-network docker-compose docker-multistage docker-registry'
     'bunnyton/docker | Docker — под капотом: docker-inside docker-limits docker-caps'
     'bunnyton/docker | Docker Compose: compose-health compose-config compose-scale'
+    'bunnyton/ci-cd | Git-хуки: cicd-hooks cicd-index'
+    'bunnyton/ci-cd | Проверки проекта: cicd-tests cicd-sast'
+    'bunnyton/ci-cd | Интеграция и развёртывание: cicd-gate cicd-release'
     'bunnyton/linux | Призы: star-wars moria'
     'bunnyton/linux | Архив: first-steps showcase'
 )
@@ -82,6 +85,11 @@ if [[ -z "$DRY" && -z "$LAYOUT_ONLY" ]]; then
     hashpass push base
 fi
 
+# Цепочка CI/CD начинается с зафиксированной версии чужого образа.
+if [[ -z "$LAYOUT_ONLY" ]]; then
+    hashpass pull 4istBorw/devsecops-lab4:1_v2
+fi
+
 declare -A REF_OF
 for name in "${TASKS[@]}"; do
     image_ref=$(grep -E '^image ' "$name/Taskfile" | head -1 | awk '{print $2}')
@@ -101,6 +109,11 @@ done
 [[ -n "$DRY" ]] && { echo; echo "собрано, на пул ничего не отправлено"; exit 0; }
 echo
 echo "── раскладка по курсам ──"
+# Новый курс создаём один раз при раскладке, с названием для каталога.
+courses=$(hashpass course)
+if [[ "$USER_LOGIN" == bunnyton ]] && ! awk '$1 == "bunnyton/ci-cd" { found=1 } END { exit !found }' <<< "$courses"; then
+    hashpass course new ci-cd --title 'CI/CD' --private
+fi
 for line in "${BLOCKS[@]}"; do
     c="${line%% | *}"; block="${line#* | }"; title="${block%%:*}"
     read -r -a names <<< "${block#*:}"

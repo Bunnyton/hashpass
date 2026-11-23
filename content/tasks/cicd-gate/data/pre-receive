@@ -1,0 +1,22 @@
+#!/bin/sh
+# Однопользовательская учебная машина. Выполняет код доверенного автора.
+set -eu
+export SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0
+while read -r old new ref; do
+    test "$ref" = refs/heads/main || exit 1
+    if git cat-file -e "$new:.env" 2>/dev/null; then
+        echo 'CI: локальный .env нельзя публиковать' >&2
+        exit 1
+    fi
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    git archive --output="$work/tree.tar" "$new"
+    tar -xf "$work/tree.tar" -C "$work"
+    if ! (cd "$work" && sh ci/pipeline.sh); then
+        printf '%s\n' "$new" > rejected-commit
+        echo 'CI: проверки отклонили коммит' >&2
+        exit 1
+    fi
+    rm -rf "$work"
+    trap - EXIT
+done

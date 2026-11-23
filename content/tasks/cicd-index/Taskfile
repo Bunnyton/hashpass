@@ -1,0 +1,25 @@
+image cicd-index:1
+from cicd-hooks:1
+user student
+copy data/note.txt /home/student/lab4/note.txt
+run cd /home/student/lab4 && runuser -u student -- git config core.hooksPath .githooks && runuser -u student -- git add note.txt && runuser -u student -- git commit -qm 'Add duty note'
+hidden hp
+settings
+  pager on
+
+say "Дежурный хранит настройки в локальном .env. Однажды этот файл чуть не уехал вместе с заметкой."
+read brief.md
+
+stage
+  say "Дополни хук в ~/lab4 и сохрани его в Git. Коммит должен блокироваться, когда корневой .env есть в индексе, и по-прежнему проверять пробелы"
+  solve:
+    cd /home/student/lab4
+    sed -i '2i if git ls-files --error-unmatch -- .env >/dev/null 2>\&1; then echo "Убери .env из индекса" >\&2; exit 1; fi' .githooks/pre-commit
+    git add .githooks/pre-commit
+    git commit -qm 'Guard local settings'
+  check exec index-policy
+  hint tries 5 say "Если .env лежит только на диске, что вернёт поиск этого имени в индексе?"
+  hint tries 10 say "Какая команда в твоём хуке определяет его итоговый код выхода?"
+  on pass say "У разработчика может остаться свой .env, а команда получит хук вместе с исходниками."
+
+exec finale

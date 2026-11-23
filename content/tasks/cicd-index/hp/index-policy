@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+g() { runuser -u student -- git "$@"; }
+# Проверяем именно сохранённый вариант в чистой копии.
+work=$(runuser -u student -- mktemp -d)
+runuser -u student -- git clone -q . "$work"
+cd "$work"
+g config user.name Student
+g config user.email student@lab.invalid
+g config core.hooksPath .githooks
+printf 'MODE=demo\n' > .env
+printf 'note\n' > trial.txt
+g add trial.txt
+g commit -qm clean
+g add -f .env
+if g commit -qm settings; then exit 1; fi
+g reset -q -- .env
+printf 'tail \n' > trial.txt
+g add trial.txt
+if g commit -qm whitespace; then exit 1; fi

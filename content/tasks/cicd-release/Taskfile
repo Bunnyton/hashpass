@@ -1,0 +1,39 @@
+image cicd-release:1
+from cicd-gate:1
+run cd /home/student/lab4 && runuser -u student -- sed -i '/^# python3 /s/^# //; /^# semgrep /s/^# //' ci/pipeline.sh && runuser -u student -- git commit -qam 'Enable both CI checks' && runuser -u student -- sed -i 's/relay offline/relay online/' data/events.log && runuser -u student -- git commit -qam 'Restore relay event' && runuser -u student -- git push origin main
+run rmdir /srv/lab4-release && install -d -o student -g student /srv/lab4-releases && ln -s /srv/lab4-releases/current /srv/lab4-release
+user student
+copy data/publish /home/student/lab4/ci/publish
+run cd /home/student/lab4 && runuser -u student -- git add ci/publish && runuser -u student -- git commit -qm 'Prepare release publisher'
+hidden hp
+settings
+  pager on
+
+say "Ветка main зелёная, а у дежурного по-прежнему нет каталога, откуда запускать принятую версию."
+read brief.md
+
+stage
+  say "Подключи ci/publish к событию после приёма на сервере и отправь подготовленный коммит. В /srv/lab4-release должен появиться рабочий выпуск"
+  solve:
+    cd /home/student/lab4
+    install -m 755 ci/publish /srv/lab4-remote.git/hooks/post-receive
+    git push origin main
+  check exec deployed
+  hint tries 5 say "Какое событие Git происходит уже после обновления ветки?"
+  on pass say "Ссылка на рабочую версию переключилась после короткой проверки поиска в новой копии."
+
+stage
+  say "Добавь в data/events.log строку antenna ready и доставь её следующим коммитом. Покажи полный хеш работающего выпуска"
+  on enter read revision.md
+  solve:
+    cd /home/student/lab4
+    echo 'antenna ready' >> data/events.log
+    git commit -qam 'Register antenna'
+    git push origin main
+    cat /srv/lab4-release/.deployed-commit
+  accept output "(?m)^[a-f0-9]{40}$"
+  check exec deployed revision
+  hint tries 5 say "Какой файл записывает идентификатор версии рядом с развёрнутым кодом?"
+  on pass say "Дежурный видит новую запись, а по хешу может найти её исходники и историю изменений."
+
+exec finale

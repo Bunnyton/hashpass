@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+g() { runuser -u student -- git "$@"; }
+head=$(g rev-parse HEAD)
+test "$(g --git-dir=/srv/lab4-remote.git rev-parse --verify main)" = "$head"
+base=$(g rev-list --max-parents=0 HEAD)
+g diff --quiet "$base" HEAD -- data/events.log tests/test_search.py ci/security.yml
+# Два независимых контрольных изменения проверяют коды выхода конвейера.
+work=$(mktemp -d)
+g archive HEAD | tar -x -C "$work"
+chown -R student:student "$work"
+cd "$work"
+export SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0
+runuser -u student -- sh ci/pipeline.sh >/dev/null 2>&1
+printf 'def test_pipeline():\n    assert False\n' > tests/test_pipeline.py
+if runuser -u student -- sh ci/pipeline.sh >/dev/null 2>&1; then exit 1; fi
+rm tests/test_pipeline.py
+printf 'import subprocess\nsubprocess.run(["true"], shell=True)\n' > src/policy_example.py
+if runuser -u student -- sh ci/pipeline.sh >/dev/null 2>&1; then exit 1; fi

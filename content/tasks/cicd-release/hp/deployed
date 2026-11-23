@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+g() { runuser -u student -- git "$@"; }
+head=$(g rev-parse HEAD)
+release=/srv/lab4-release
+test "$(g --git-dir=/srv/lab4-remote.git rev-parse main)" = "$head"
+test "$(cat "$release/.deployed-commit")" = "$head"
+test -x /srv/lab4-remote.git/hooks/post-receive
+for file in src/logsearch.py data/events.log ci/pipeline.sh; do
+    g show "$head:$file" | cmp - "$release/$file"
+done
+cd "$release"
+runuser -u student -- python3 -c 'from src.logsearch import search; assert "relay online" in search("relay")'
+if [ "${2:-}" = revision ]; then
+    grep -Fxq 'antenna ready' data/events.log
+    printf '%s\n' "$HP_LAST_OUT" | grep -Fxq "$head"
+fi

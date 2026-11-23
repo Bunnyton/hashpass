@@ -1,0 +1,30 @@
+image cicd-sast:1
+from cicd-tests:1
+run cd /home/student/lab4 && runuser -u student -- git restore data/events.log
+hidden hp
+settings
+  pager on
+
+say "Оба теста зелёные. На ревью спросили, зачем функции поиска командная оболочка."
+read brief.md
+
+stage
+  say "Проверь src в ~/lab4 локальным правилом из ci/security.yml и найди в отчёте место, которое требует разбора"
+  solve cd /home/student/lab4 && /opt/lab-venv/bin/semgrep scan --config ci/security.yml src
+  accept cmd "semgrep" ok
+  accept output "lab4-shell-injection"
+  hint tries 5 say "Какой путь к правилам ты передал анализатору?"
+  on pass say "Теперь у тебя есть имя правила, путь к файлу и строка для ревью."
+
+stage
+  say "Исправь src/logsearch.py и сохрани исправление в Git. Поиск по буквальному тексту должен работать без передачи строки оболочке"
+  on enter read literal.md
+  solve:
+    cd /home/student/lab4
+    sed -i 's/f"grep {query} {LOG_FILE}"/["grep", "-F", "--", query, str(LOG_FILE)]/; s/, shell=True//' src/logsearch.py
+    git commit -qam 'Search for literal text'
+  check exec safe-search
+  hint tries 5 say "Сколько отдельных аргументов получит grep, если запрос содержит пробел?"
+  on pass say "Теперь и тесты поведения, и локальное правило допускают эту версию к интеграции."
+
+exec finale

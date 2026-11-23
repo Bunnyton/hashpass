@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+g() { runuser -u student -- git "$@"; }
+base=$(g rev-list --max-parents=0 HEAD)
+if g diff --quiet "$base" HEAD -- src/logsearch.py; then exit 1; fi
+work=$(mktemp -d)
+runuser -u student -- git archive HEAD | tar -x -C "$work"
+# Правило, исходные тесты и исходный журнал остаются независимыми от правки.
+for file in ci/security.yml tests/test_search.py data/events.log; do
+    g show "$base:$file" > "$work/$file"
+done
+chown -R student:student "$work"
+cd "$work"
+export PATH=/opt/lab-venv/bin:$PATH SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0
+runuser -u student -- /opt/lab-venv/bin/semgrep scan --config ci/security.yml --error src >/dev/null 2>&1
+runuser -u student -- /opt/lab-venv/bin/python3 -m pytest -q >/dev/null
+runuser -u student -- python3 - <<'PY'
+from src.logsearch import search
+assert search("relay online") == "relay online\n"
+assert search("on") == "relay online\nbeacon ready\n"
+assert search(".") == ""
+PY

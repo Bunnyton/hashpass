@@ -1,0 +1,3 @@
+#!/bin/sh
+# Git передаёт статус последней команды процессу commit.
+git diff --cached --check

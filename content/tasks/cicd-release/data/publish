@@ -1,0 +1,19 @@
+#!/bin/sh
+# Git вызывает скрипт в bare-репозитории после принятия ссылок.
+set -eu
+while read -r old new ref; do
+    test "$ref" = refs/heads/main || continue
+    releases=/srv/lab4-releases
+    candidate=$(mktemp -d "$releases/build.XXXXXX")
+    trap 'rm -rf "$candidate"' EXIT
+    git archive --output="$candidate/tree.tar" "$new"
+    tar -xf "$candidate/tree.tar" -C "$candidate"
+    rm "$candidate/tree.tar"
+    # Короткая проверка именно той копии, которая будет доступна пользователю.
+    (cd "$candidate" && python3 -c 'from src.logsearch import search; assert "relay online" in search("relay")')
+    printf '%s\n' "$new" > "$candidate/.deployed-commit"
+    # Временная ссылка и рабочая ссылка лежат на одной файловой системе.
+    ln -s "$candidate" "$candidate/current"
+    mv -Tf "$candidate/current" "$releases/current"
+    trap - EXIT
+done

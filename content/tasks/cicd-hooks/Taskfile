@@ -1,0 +1,47 @@
+image cicd-hooks:1
+from 4istBorw/devsecops-lab4:1_v2
+
+# Сначала знакомимся с локальной копией. Сервер подключится позднее.
+run rm /srv/lab4-remote.git/hooks/pre-receive /srv/lab4-remote.git/hooks/post-receive
+copy data/pre-commit /home/student/lab4/.githooks/pre-commit
+run cd /home/student/lab4 && chown -R student:student .githooks && chmod 755 .githooks/pre-commit && runuser -u student -- git add .githooks && runuser -u student -- git commit -qm 'Share whitespace check'
+
+hidden hp
+settings
+  pager on
+
+say "В журнале дежурного две строки выглядят одинаково. Git видит лишний пробел."
+read brief.md
+
+stage
+  say "Подключи каталог .githooks к рабочей копии ~/lab4, чтобы коммит с пробелом в конце добавленной строки останавливался"
+  solve git -C /home/student/lab4 config core.hooksPath .githooks
+  check exec trial
+  hint tries 5 say "В каком каталоге Git этой копии сейчас ищет обработчики событий?"
+  on pass say "Настройка хранится в этой копии, а сам файл хука можно передать всей команде через Git."
+
+stage
+  say "Добавь в индекс note.txt со строкой с лишним пробелом и посмотри, как хук остановит твой коммит"
+  on enter read whitespace.md
+  solve:
+    cd /home/student/lab4
+    printf 'note \n' > note.txt
+    git add note.txt
+    ! git commit -m note
+  accept cmd "git commit"
+  accept output "trailing whitespace"
+  on pass say "Файл остался в индексе. Git показал строку, которую нужно поправить перед следующей попыткой."
+
+stage
+  say "Убери лишний пробел и сохрани исправленную заметку в истории"
+  solve:
+    cd /home/student/lab4
+    sed -i 's/ *$//' note.txt
+    git add note.txt
+    git commit -qm note
+  check exec saved
+  on enter read retry.md
+  hint tries 5 say "Что попало в индекс после правки файла?"
+  on pass say "Теперь коллега увидит в истории уже чистую версию строки."
+
+exec finale

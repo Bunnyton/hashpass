@@ -1,0 +1,43 @@
+image cicd-tests:1
+from cicd-index:1
+user student
+copy data/pre-commit /home/student/lab4/.githooks/pre-commit
+copy data/pytest.ini /home/student/lab4/pytest.ini
+run cd /home/student/lab4 && chmod 755 .githooks/pre-commit && runuser -u student -- git add pytest.ini && runuser -u student -- git commit -qam 'Guard local settings' && runuser -u student -- sed -i 's/relay online/relay offline/' data/events.log
+hidden hp
+settings
+  pager on
+
+say "Хук молчит. Но в сводке смены реле вдруг стало выключенным."
+read brief.md
+
+stage
+  say "Проверь все незаписанные в индекс изменения ~/lab4 на пробельные ошибки штатной проверкой Git"
+  solve cd /home/student/lab4 && git diff --check
+  accept cmd "git diff --check" ok
+  on pass say "Пробелы в порядке. А что получится, если искать реле по этим данным?"
+
+stage
+  on enter read pytest.md
+  say "Прогони штатные тесты из корня ~/lab4 и найди упавший тест в отчёте"
+  solve cd /home/student/lab4 && ! /opt/lab-venv/bin/python3 -m pytest -q
+  accept cmd "pytest"
+  accept cmd "python3 -m pytest"
+  accept output "FAILED.*test_known_event"
+  on pass say "Вторая проверка прошла. Это сужает поиск до поведения на известной записи."
+
+stage
+  say "Верни запись о реле к сохранённому в Git состоянию и получи успешный отчёт по обоим тестам"
+  on enter read repair.md
+  solve:
+    cd /home/student/lab4
+    git restore data/events.log
+    /opt/lab-venv/bin/python3 -m pytest -q
+  accept cmd "pytest" ok
+  accept cmd "python3 -m pytest" ok
+  accept output "2 passed"
+  check exec runuser -u student -- git -C /home/student/lab4 diff --quiet HEAD -- data/events.log src tests
+  hint tries 5 say "Какой файл изменился относительно последнего коммита?"
+  on pass say "Тест находит ошибку в результате поиска даже тогда, когда формат строк устраивает Git."
+
+exec finale

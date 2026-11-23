@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+g() { runuser -u student -- git "$@"; }
+g show HEAD:note.txt | grep -q '[^[:space:]]'
+g diff --check HEAD^ HEAD -- note.txt
+test -n "$(g diff --name-only HEAD^ HEAD -- note.txt)"

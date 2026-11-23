@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+g() { runuser -u student -- git "$@"; }
+test "$(g config --local core.hooksPath)" = .githooks
+g reset -q
+printf 'line \n' > hook-trial.txt
+g add hook-trial.txt
+if g commit -qm bad; then exit 1; fi
+printf 'line\n' > hook-trial.txt
+g add hook-trial.txt
+g commit -qm clean

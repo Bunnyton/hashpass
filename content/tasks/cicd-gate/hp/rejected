@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd /home/student/lab4
+head=$(runuser -u student -- git rev-parse HEAD)
+test "$(cat /srv/lab4-remote.git/rejected-commit)" = "$head"
+remote=$(runuser -u student -- git --git-dir=/srv/lab4-remote.git rev-parse -q --verify main || :)
+test "$remote" != "$head"
