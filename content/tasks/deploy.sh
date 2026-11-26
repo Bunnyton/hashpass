@@ -55,7 +55,6 @@ BLOCKS=(
     'bunnyton/git | Git — разбор полётов 2: git-secret git-divergent git-force-push git-unrelated git-add-p git-blame git-detached git-submodule git-tag'
     'bunnyton/git | Git — pull request: git-pr git-pr-conflict git-pr-review'
     'bunnyton/linux-advanced | Сборка пакетов: pkg-deb pkg-debsrc pkg-rpm pkg-arch pkg-appimage pkg-snap pkg-flatpak'
-    'bunnyton/linux-advanced | Модули ядра: kmod-hello kmod-param kmod-chardev kmod-shout kmod-oops kmod-autoload'
     'bunnyton/linux-advanced | CI/CD: cicd-hooks cicd-write-hook cicd-check-hook cicd-share-hooks cicd-index cicd-tests cicd-sast cicd-gate cicd-release'
     'bunnyton/docker | Docker: docker-run docker-web docker-ports docker-volume docker-db docker-build docker-layers'
     'bunnyton/docker | Docker — глубже: docker-debug docker-network docker-compose docker-multistage docker-registry'
