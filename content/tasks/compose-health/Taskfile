@@ -14,7 +14,11 @@ run rm -rf /home/student/recipes
 #   cd data/orders-db-src && docker build -t orders-db . && docker save orders-db:latest | gzip -9 > ../orders-db.tar.gz
 #   cd data/orders-app-src && docker build -t orders-app . && docker save orders-app:latest | gzip -9 > ../orders-app.tar.gz
 copy data/orders-db.tar.gz /usr/local/share/hp-docker/images/orders-db.tar.gz
+copy data/orders-db-src /var/tmp/orders-db-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/orders-db.tar.gz orders-db:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/orders-db-src && rm -rf /var/tmp/orders-db-src
 copy data/orders-app.tar.gz /usr/local/share/hp-docker/images/orders-app.tar.gz
+copy data/orders-app-src /var/tmp/orders-app-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/orders-app.tar.gz orders-app:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/orders-app-src && rm -rf /var/tmp/orders-app-src
 # data: data/orders — руками
 copy data/orders /home/student/orders
 run chown -R student:student /home/student/orders

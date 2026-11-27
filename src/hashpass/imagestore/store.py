@@ -11,6 +11,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from hashpass.architecture import current_arch, normalize_arch
+
 _DEFAULT_VERSION = "latest"
 # A version, and each "/"-separated segment of a name, must be ONE safe path component: no "\",
 # no "..", no leading ".", no NUL, not absolute. This blocks a traversal write when name/version
@@ -72,6 +74,7 @@ class StoredImage:
     pool_digests: dict[str, str] = field(default_factory=dict)   # client: per registry_key(url)
     base: str | None = None            # server: the pinned base revision it was built on
     origin: str | None = None          # a clone's image: the pool image it came from (spec 2026-10-23 §3)
+    architecture: str = "amd64"
 
 
 def _split_ref(ref: str) -> tuple[str, str]:
@@ -141,20 +144,22 @@ def did_you_mean(suggestions: list[str]) -> str:
 class ImageStore:
     """A local filesystem image store rooted at an images/ directory."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, architecture: str | None = None) -> None:
         """
         Initialize the store at the given images/ root (created on demand).
 
         Args:
             root: Directory that holds per-image <name>/<version>/ trees.
+            architecture: Architecture of this store. Defaults to the active target.
 
         """
         self._root = Path(root)
+        self.architecture = normalize_arch(architecture or current_arch())
         self._follow_aliases = True
 
     def builds_only(self) -> "ImageStore":
         """Return this store where a tag means one's own build, never a revision pulled over it (push)."""
-        view = ImageStore(self._root)
+        view = ImageStore(self._root, architecture=self.architecture)
         view._follow_aliases = False
         return view
 
@@ -265,17 +270,22 @@ class ImageStore:
             shutil.copytree(layer_dir, layer, symlinks=True)
             if old is not None:
                 _remove_tree(old)
-        meta = {"name": name, "version": version, "parents": list(parents),
+        meta = {"name": name, "version": version, "parents": list(parents), "architecture": self.architecture,
                 "build_key": build_key}
         _write_json_atomic(dest / "meta.json", meta)
-        return StoredImage(name, version, layer, parents, build_key)
+        return StoredImage(name, version, layer, parents, build_key, architecture=self.architecture)
 
     def _read_meta(self, name: str, version: str) -> dict:
         meta_path = self._dir(name, version) / "meta.json"
         if not meta_path.exists():
             ref = f"{name}:{version}"
             raise KeyError(ref)
-        return json.loads(meta_path.read_text(encoding="utf-8"))
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        arch = meta.get("architecture", "amd64")
+        if arch != self.architecture:
+            msg = f"{name}:{version}: архитектура образа {arch}, требуется {self.architecture}"
+            raise ValueError(msg)
+        return meta
 
     def get(self, ref: str) -> StoredImage:
         """
@@ -299,7 +309,7 @@ class ImageStore:
                            digest=meta.get("digest"), blob=meta.get("blob"),
                            pool_digest=meta.get("pool_digest"),
                            pool_digests=dict(meta.get("pool_digests") or {}),
-                           base=meta.get("base"), origin=meta.get("origin"))
+                           base=meta.get("base"), origin=meta.get("origin"), architecture=self.architecture)
 
     def set_taskfile_path(self, ref: str, taskfile_path: str) -> None:
         """Record (in meta.json) the Taskfile an image was built from, for push to attach later."""
@@ -318,7 +328,10 @@ class ImageStore:
     def exists(self, ref: str) -> bool:
         """Return whether an image is stored under the reference (or under the revision it aliases)."""
         name, version = self._resolve(*_split_ref(ref))
-        return (self._dir(name, version) / "meta.json").exists()
+        try:
+            return self._read_meta(name, version).get("architecture", "amd64") == self.architecture
+        except (KeyError, ValueError):
+            return False
 
     @staticmethod
     def validate_ref(name: str, version: str) -> None:
@@ -348,7 +361,7 @@ class ImageStore:
         dest.mkdir(parents=True, exist_ok=True)
         final = dest / f"{_BLOB_PREFIX}{digest}{_BLOB_SUFFIX}"
         tmp_blob.replace(final)
-        meta = {"name": name, "version": version, "parents": list(parents),
+        meta = {"name": name, "version": version, "parents": list(parents), "architecture": self.architecture,
                 "build_key": None, "digest": digest, "blob": final.name}
         _write_json_atomic(dest / "meta.json", meta)
         for stale in dest.glob(f"{_BLOB_PREFIX}*{_BLOB_SUFFIX}"):
@@ -441,6 +454,7 @@ class ImageStore:
         if task.is_dir():
             shutil.copytree(task, dest / "task", symlinks=True, dirs_exist_ok=True)
         meta = {"name": dst_name, "version": dst_version, "parents": list(parents),
+                "architecture": self.architecture,
                 "build_key": None, "digest": src.digest, "blob": final.name}
         _write_json_atomic(dest / "meta.json", meta)
         return self.get(f"{dst_name}:{dst_version}")
@@ -453,9 +467,10 @@ class ImageStore:
         dest = self._dir(name, version)
         dest.mkdir(parents=True, exist_ok=True)
         old: dict = {}
-        with contextlib.suppress(KeyError):
+        with contextlib.suppress(KeyError, ValueError):
             old = self._read_meta(name, version)
-        meta = {"name": name, "version": version, "parents": list(parents), "build_key": build_key}
+        meta = {"name": name, "version": version, "parents": list(parents),
+                "architecture": self.architecture, "build_key": build_key}
         if old.get("pool_digest"):
             meta["pool_digest"] = old["pool_digest"]
         if old.get("pool_digests"):

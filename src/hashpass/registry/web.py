@@ -137,10 +137,14 @@ POOL="__POOL__"
 echo "Установка hashpass; пул: $POOL"
 if [ "$(uname -s)" = Darwin ]; then
   echo "hashpass работает в Linux: задания -- это контейнеры systemd-nspawn." >&2
-  echo "На Mac поставьте Linux-виртуалку (например, Ubuntu в UTM на Apple Virtualization с галочкой" >&2
-  echo "«Enable Rosetta») и запустите эту команду в ней." >&2
+  echo "На Mac запустите команду в Linux-виртуалке, например Ubuntu в UTM. Для Apple Silicon выберите ARM64." >&2
   exit 1
 fi
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64|amd64|aarch64|arm64) ;;
+  *) echo "Архитектура $ARCH не поддерживается. Доступны образы для Linux AMD64 и ARM64." >&2; exit 1 ;;
+esac
 # As root everything lands in ~root (~/.local, ~/.hashpass) and the student's own `hashpass`
 # finds nothing, or a root-owned home it cannot write (user 2026-10-25: «ломает много что»).
 if [ "$(id -u)" = 0 ]; then
@@ -151,6 +155,7 @@ fi
 # sudo/apt read the password and answers from the terminal, not from the `curl |` pipe; with no
 # controlling terminal (ssh without -t, su -, CI) /dev/tty does not open -> /dev/null instead.
 TTY=/dev/tty; ( : </dev/tty ) 2>/dev/null || TTY=/dev/null
+with_tty() { "$@"; } <"$TTY"
 # Preflight: everything the install needs must be present BEFORE we download anything.
 # Package names and the install command follow the host's package manager (Debian/Ubuntu,
 # Arch, Fedora); the task containers are Debian regardless of the host.
@@ -158,17 +163,14 @@ if command -v pacman >/dev/null 2>&1; then
   # -Syu, not -Sy + -S: a partial upgrade is unsupported on Arch
   PKG_REFRESH=":"; PKG_INSTALL="sudo pacman -Syu --needed --noconfirm"
   P_PY=python; P_PIP=python-pip; P_NSPAWN=systemd
-  P_QEMU="qemu-user-static qemu-user-static-binfmt"
 elif command -v dnf >/dev/null 2>&1; then
   PKG_REFRESH=":"; PKG_INSTALL="sudo dnf install -y"
   P_PY=python3; P_PIP=python3-pip; P_NSPAWN=systemd-container
-  P_QEMU="qemu-user-static-x86"
 else
   # A fresh Debian/Ubuntu has stale package lists -> «Unable to locate package» without an update.
   # noninteractive: tzdata/needrestart must not stop the install with a dialog
   PKG_REFRESH="sudo apt update"; PKG_INSTALL="sudo env DEBIAN_FRONTEND=noninteractive apt install -y"
   P_PY=python3; P_PIP=python3-pip; P_NSPAWN=systemd-container
-  P_QEMU="qemu-user-static binfmt-support"
 fi
 missing=""
 command -v python3 >/dev/null 2>&1 || missing="$missing $P_PY"
@@ -181,49 +183,6 @@ command -v rsync >/dev/null 2>&1 || missing="$missing rsync"
 if ! command -v systemd-nspawn >/dev/null 2>&1 || ! command -v machinectl >/dev/null 2>&1; then
   missing="$missing $P_NSPAWN"
 fi
-# The task images are x86_64 Debian. Another CPU (arm64: a Raspberry Pi, a Linux VM on a Mac)
-# runs them through an x86 emulator registered in binfmt_misc: Rosetta (UTM / Apple
-# Virtualization with «Enable Rosetta») when the VM has it, else qemu-user.
-# Rosetta, Apple's x86 translator, runs the tasks far more reliably than qemu-user (a UTM VM,
-# 2026-11-04: man and services crashed under qemu). A VM on Apple Virtualization with «Enable
-# Rosetta» shares it as the virtiofs tag `rosetta`; hook it up -- only if the user agrees.
-VIRTIOFS_DIR=/sys/fs/virtiofs; BINFMT_DIR=/proc/sys/fs/binfmt_misc
-ROSETTA_BINFMT=':rosetta:M::\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x3e\\x00:\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:/media/rosetta/rosetta:CF'
-hp_rosetta() {
-  [ -e "$BINFMT_DIR/rosetta" ] && return 0
-  local tag="" t ans
-  for t in "$VIRTIOFS_DIR"/*/tag; do
-    [ "$(cat "$t" 2>/dev/null)" = rosetta ] && tag=1
-  done
-  if [ -z "$tag" ]; then
-    echo "Совет: на Mac задания идут быстрее и надёжнее через Rosetta, а не через qemu. В UTM создайте"
-    echo "виртуалку на Apple Virtualization с галочкой «Enable Rosetta» и запустите установку снова."
-    return 1
-  fi
-  printf 'Подключить Rosetta (транслятор x86 от Apple) для заданий? Понадобится sudo. [Y/n] '
-  read -r ans <"$TTY" || ans=n
-  case "$ans" in [nNнН]*) echo "Rosetta не подключаю -- задания пойдут через qemu."; return 1 ;; esac
-  sudo mkdir -p /media/rosetta <"$TTY"
-  mountpoint -q /media/rosetta || sudo mount -t virtiofs rosetta /media/rosetta <"$TTY"
-  grep -qs '^rosetta[[:space:]]' /etc/fstab \\
-    || echo 'rosetta /media/rosetta virtiofs ro,nofail 0 0' | sudo tee -a /etc/fstab >/dev/null
-  printf '%s\\n' "$ROSETTA_BINFMT" | sudo tee /etc/binfmt.d/rosetta.conf >/dev/null
-  sudo systemctl restart systemd-binfmt <"$TTY" || true
-  if [ -e "$BINFMT_DIR/rosetta" ]; then echo "Rosetta подключена: задания x86 пойдут через неё."; return 0; fi
-  echo "Rosetta не включилась -- задания пойдут через qemu." >&2
-  return 1
-}
-ARCH="$(uname -m)"
-EMULATED=""
-case "$ARCH" in
-  x86_64|amd64) ;;
-  *) EMULATED=1
-     hp_rosetta || true
-     if [ ! -e /proc/sys/fs/binfmt_misc/rosetta ] && [ ! -e /proc/sys/fs/binfmt_misc/qemu-x86_64 ]; then
-       echo "процессор $ARCH: задания x86_64 пойдут через эмулятор x86"
-       missing="$missing $P_QEMU"
-     fi ;;
-esac
 if [ -n "$missing" ]; then
   # Install them right here (sudo asks for the password on the terminal, so `curl | bash` works).
   echo "ставлю недостающие пакеты:$missing"
@@ -235,16 +194,11 @@ if [ -n "$missing" ]; then
     exit 1
   fi
 fi
-if [ -n "$EMULATED" ] && [ ! -e /proc/sys/fs/binfmt_misc/rosetta ] && [ ! -e /proc/sys/fs/binfmt_misc/qemu-x86_64 ]; then
-  # a fresh qemu package registers itself at the next boot; register it now
-  sudo systemctl restart systemd-binfmt <"$TTY" 2>/dev/null || sudo update-binfmts --enable qemu-x86_64 <"$TTY" 2>/dev/null || true
-  [ -e /proc/sys/fs/binfmt_misc/qemu-x86_64 ] || echo "эмулятор x86 не включился -- перезагрузите машину и повторите" >&2
-fi
 # Many consoles on one machine (a server): each console's systemd takes ~4 of root's inotify
 # instances, 128 by default -- the 31st console died «Too many open files». Raise it for good.
 if [ "$(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || echo 0)" -lt 8192 ]; then
   echo "поднимаю лимит inotify ядра: много консолей hashpass на одной машине"
-  sudo sh -c 'printf "fs.inotify.max_user_instances = 8192\nfs.inotify.max_user_watches = 1048576\n" > /etc/sysctl.d/60-hashpass.conf && sysctl -q -p /etc/sysctl.d/60-hashpass.conf' <"$TTY" \
+  with_tty sudo sh -c 'printf "fs.inotify.max_user_instances = 8192\nfs.inotify.max_user_watches = 1048576\n" > /etc/sysctl.d/60-hashpass.conf && sysctl -q -p /etc/sysctl.d/60-hashpass.conf' \
     || echo "не удалось поднять лимит inotify -- не больше ~30 консолей одновременно" >&2
 fi
 # A school network may intercept TLS with a self-signed cert: then git/pip refuse GitHub, and
@@ -261,11 +215,11 @@ done
 if [ -z "$PY" ]; then
   echo "нужен Python 3.13 (в системе $(python3 --version 2>&1 || echo 'его нет')) -- ставлю"
   if command -v apt >/dev/null 2>&1 && grep -qiE '^(ID|ID_LIKE)=.*ubuntu' /etc/os-release; then
-    sudo env DEBIAN_FRONTEND=noninteractive apt install -y software-properties-common <"$TTY" || true
-    sudo add-apt-repository -y ppa:deadsnakes/ppa <"$TTY" || true
-    sudo env DEBIAN_FRONTEND=noninteractive apt install -y python3.13 python3.13-venv <"$TTY" || true
+    with_tty sudo env DEBIAN_FRONTEND=noninteractive apt install -y software-properties-common || true
+    with_tty sudo add-apt-repository -y ppa:deadsnakes/ppa || true
+    with_tty sudo env DEBIAN_FRONTEND=noninteractive apt install -y python3.13 python3.13-venv || true
   elif command -v dnf >/dev/null 2>&1; then
-    sudo dnf install -y python3.13 <"$TTY" || true
+    with_tty sudo dnf install -y python3.13 || true
   fi
   if command -v python3.13 >/dev/null 2>&1 && py_ok python3.13; then
     PY="$(command -v python3.13)"
@@ -340,6 +294,8 @@ pip_install --upgrade --ignore-installed "flask>=3.0" "textual>=1.0"
 # and say how to pick it up in the terminal that is already open.
 BIN="$("$PY" -m site --user-base)/bin"
 USER_SHELL="$(basename "${SHELL:-bash}")"
+# Keep PATH literal until the user's shell reads the startup file.
+# shellcheck disable=SC2016
 PATH_LINE='case ":$PATH:" in *":'"$BIN"':"*) ;; *) export PATH="'"$BIN"':$PATH" ;; esac  # hashpass'
 add_line() {   # add_line FILE LINE -- append LINE once
   mkdir -p "$(dirname "$1")"

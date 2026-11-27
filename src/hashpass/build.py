@@ -11,6 +11,8 @@ import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from hashpass.architecture import current_arch
+from hashpass.crossbuild import build_nspawn
 from hashpass.image.base import build_base
 from hashpass.imagestore.resolve import resolve_lowers
 from hashpass.imagestore.store import ImageStore, StoredImage
@@ -132,7 +134,7 @@ def _build_key(base: Path, parents: tuple[str, ...], steps: Sequence[_Step], *,
     an older generation of its parent must not be served from the cache once the parent changed.
     """
     h = hashlib.sha256()
-    h.update(("base\0" + _base_stamp(base) + "\0parents\0" + ",".join(parents)).encode())
+    h.update(("architecture\0" + current_arch() + "\0base\0" + _base_stamp(base) + "\0parents\0" + ",".join(parents)).encode())
     for step in steps:
         h.update(b"\0")
         h.update(_step_repr(step).encode())
@@ -204,8 +206,8 @@ def build(  # noqa: PLR0913
             else:
                 if progress is not None:
                     progress(f"{label}: выполняю: {step.cmd}")
-                subprocess.run(["sudo", "systemd-nspawn", "-q", "--register=no", "-M", machine_name(),
-                                "-D", str(mnt), "sh", "-c", step.cmd], check=True)
+                options = ["sudo", "systemd-nspawn", "-q", "--register=no", "-M", machine_name(), "-D", str(mnt)]
+                subprocess.run(build_nspawn(options, ["sh", "-c", step.cmd], arch=store.architecture), check=True)
     finally:
         overlay_umount(mnt, sudo=sudo)
     _lay_extra(extra, upper)

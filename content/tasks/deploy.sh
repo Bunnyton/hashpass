@@ -79,12 +79,15 @@ fi
 
 if [[ -z "$DRY" && -z "$LAYOUT_ONLY" ]]; then
     echo "── базовый образ (bunnyton/debian:trixie) ──"
+    hashpass build base
     hashpass push base
 fi
 
 # Цепочка CI/CD начинается с зафиксированной версии чужого образа.
 if [[ -z "$LAYOUT_ONLY" ]]; then
-    hashpass pull 4istBorw/devsecops-lab4:1_v2
+    for arch in amd64 arm64; do
+        hashpass pull --if-missing --arch "$arch" 4istBorw/devsecops-lab4:1_v2
+    done
 fi
 
 declare -A REF_OF

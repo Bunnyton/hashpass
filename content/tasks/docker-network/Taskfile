@@ -13,7 +13,11 @@ run rm -rf /home/student/billing /usr/local/share/hp-docker/images/billing.tar.g
 #   cd data/stock-src && docker build -t stock . && docker save stock:latest | gzip -9 > ../stock.tar.gz
 #   cd data/shopfront-src && docker build -t shopfront . && docker save shopfront:latest | gzip -9 > ../shopfront.tar.gz
 copy data/stock.tar.gz /usr/local/share/hp-docker/images/stock.tar.gz
+copy data/stock-src /var/tmp/stock-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/stock.tar.gz stock:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/stock-src && rm -rf /var/tmp/stock-src
 copy data/shopfront.tar.gz /usr/local/share/hp-docker/images/shopfront.tar.gz
+copy data/shopfront-src /var/tmp/shopfront-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/shopfront.tar.gz shopfront:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/shopfront-src && rm -rf /var/tmp/shopfront-src
 
 hidden hp
 

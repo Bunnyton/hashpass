@@ -17,8 +17,8 @@ def test_build_base_is_bootable(tmp_path, base_tar):
     base = build_base(tmp_path / "base", from_tar=base_tar)
     # systemd installed -> base can be booted with `systemd-nspawn -b`
     assert (base / "lib/systemd/systemd").exists()
-    # fish installed -> the interactive shell is available
-    assert (base / "usr/bin/fish").exists()
+    # bash installed -> the interactive shell is available
+    assert (base / "usr/bin/bash").exists()
 
 
 @pytest.mark.tier3
@@ -40,7 +40,7 @@ def test_build_base_rebuilds_a_stale_base(tmp_path, base_tar):
     (dest / "usr/bin/hash").write_text("x", encoding="utf-8")
     build_base(dest, from_tar=base_tar)
     assert (dest / "lib/systemd/systemd").exists()
-    assert (dest / "usr/bin/fish").exists()
+    assert (dest / "usr/bin/bash").exists()
 
 
 @pytest.mark.tier3

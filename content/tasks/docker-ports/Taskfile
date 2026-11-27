@@ -10,6 +10,8 @@ from docker-web:1
 # data: образ wiki:new с машины автора:
 #   cd data/wiki-new-src && docker build -t wiki:new . && docker save wiki:new | gzip -9 > ../wiki-new.tar.gz
 copy data/wiki-new.tar.gz /usr/local/share/hp-docker/images/wiki-new.tar.gz
+copy data/wiki-new-src /var/tmp/wiki-new-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/wiki-new.tar.gz wiki:new docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/wiki-new-src && rm -rf /var/tmp/wiki-new-src
 
 hidden hp
 

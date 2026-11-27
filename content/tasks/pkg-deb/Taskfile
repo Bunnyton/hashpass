@@ -10,7 +10,7 @@ run apt-get update >/dev/null 2>&1
 run DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends build-essential dpkg-dev debhelper devscripts lintian fakeroot rpm makepkg libarchive-tools zstd squashfs-tools snapd file desktop-file-utils wget xz-utils man-db >/dev/null 2>&1
 run ! dpkg -s figlet >/dev/null 2>&1
 # appimagetool и его runtime — для pkg-appimage (здесь, чтобы все сборщики жили в одной базе)
-run mkdir -p /opt/appimage && wget -q -O /opt/appimage/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage && wget -q -O /opt/appimage/runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 && chmod 755 /opt/appimage/appimagetool
+run arch=$(dpkg-architecture -qDEB_HOST_GNU_CPU) && mkdir -p /opt/appimage && wget -q -O /opt/appimage/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-"$arch".AppImage && wget -q -O /opt/appimage/runtime https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-"$arch" && chmod 755 /opt/appimage/appimagetool
 # data: data/pelmeni — руками: программа-скрипт, man, иконка, .desktop, Makefile с DESTDIR
 copy data/pelmeni /home/student/pelmeni
 run chown -R student:student /home/student/pelmeni

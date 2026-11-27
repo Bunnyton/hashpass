@@ -1,0 +1,4 @@
+[Application]
+name=org.example.Hello
+runtime=org.freedesktop.Platform/@ARCH@/24.08
+sdk=org.freedesktop.Sdk/@ARCH@/24.08

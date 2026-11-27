@@ -13,7 +13,11 @@ run rm -rf /home/student/recipes
 #   cd data/thumbs-src && docker build -t thumbs . && docker save thumbs:latest | gzip -9 > ../thumbs.tar.gz
 #   cd data/cruncher-src && docker build -t cruncher . && docker save cruncher:latest | gzip -9 > ../cruncher.tar.gz
 copy data/thumbs.tar.gz /usr/local/share/hp-docker/images/thumbs.tar.gz
+copy data/thumbs-src /var/tmp/thumbs-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/thumbs.tar.gz thumbs:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/thumbs-src && rm -rf /var/tmp/thumbs-src
 copy data/cruncher.tar.gz /usr/local/share/hp-docker/images/cruncher.tar.gz
+copy data/cruncher-src /var/tmp/cruncher-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/cruncher.tar.gz cruncher:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/cruncher-src && rm -rf /var/tmp/cruncher-src
 
 hidden hp
 

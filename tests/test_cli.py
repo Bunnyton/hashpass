@@ -142,7 +142,7 @@ def test_cmd_images_prints_table(tmp_path, capsys):
     _seed_image(store, tmp_path, "lab", task=True)
     assert cli.cmd_images(env) == 0
     out = capsys.readouterr().out
-    assert out == cli.format_image_rows([("base:1", "image"), ("lab:1", "task")])
+    assert out == f"linux/{cli.native_arch()}\n" + cli.format_image_rows([("base:1", "image"), ("lab:1", "task")])
 
 
 @pytest.mark.tier1
@@ -261,7 +261,7 @@ def test_main_images_dispatch(tmp_path, monkeypatch, capsys):
     _seed_image(store, tmp_path, "base")
     _seed_image(store, tmp_path, "lab", task=True)
     assert engine_cli.main(["images"]) == 0
-    assert capsys.readouterr().out == cli.format_image_rows([("base:1", "image"), ("lab:1", "task")])
+    assert capsys.readouterr().out == f"linux/{cli.native_arch()}\n" + cli.format_image_rows([("base:1", "image"), ("lab:1", "task")])
 
 
 @pytest.mark.tier1
@@ -707,10 +707,12 @@ def test_a_task_with_a_local_copy_is_not_updated_without_a_yes(tmp_path):
             calls.append("image")
 
         def pull_task(self, _ref: str, _tdir: object, **_kw: object) -> None:
+            assert _ref == "a/b:1_v2"
             calls.append("task")
 
     (tmp_path / "task").mkdir()
-    store = SimpleNamespace(exists=lambda _r: True, get=lambda _r: SimpleNamespace(layer=tmp_path / "layer"))
+    store = SimpleNamespace(exists=lambda _r: True, alias_of=lambda _r: "a/b:1_v2",
+                            get=lambda _r: SimpleNamespace(layer=tmp_path / "layer"))
     cli._fetch_pool_task(Pool(), Pool(), "", "a/b:1", store, "sha256:new", update=False)  # noqa: SLF001
     assert calls == []                                       # the copy here runs as it is
     cli._fetch_pool_task(Pool(), Pool(), "", "a/b:1", store, "sha256:new", update=True)  # noqa: SLF001

@@ -1,13 +1,14 @@
 # AppImage
 
 `.deb` ставится в Debian и Ubuntu, `.rpm` — в Fedora. **AppImage** — один исполняемый файл,
-который запускается на любом Linux без установки: скачал, дал право на запуск — работает.
+для Linux определённой архитектуры. Его можно запускать без установки: скачал, дал право
+на запуск — работает.
 
 Внутри AppImage — маленький загрузчик и сжатый каталог **AppDir**. Любой AppImage можно
 распаковать и посмотреть:
 
 ```sh
-./Krita-x86_64.AppImage --appimage-extract    # → ./squashfs-root/ — это и есть AppDir
+./Krita.AppImage --appimage-extract    # → ./squashfs-root/ — это и есть AppDir
 ```
 
 В корне AppDir лежат:
@@ -22,8 +23,8 @@
 Собрать свой — сложить такой каталог и упаковать:
 
 ```sh
-appimagetool Krita.AppDir       # → Krita-x86_64.AppImage
+appimagetool Krita.AppDir Krita.AppImage
 ```
 
-В `~/appimage` лежат образец `Hello-x86_64.AppImage` и каталог, из которого он собран. Исходники
+В `~/appimage` лежат образец `Hello.AppImage` и каталог, из которого он собран. Исходники
 твоей программы — в `~/pelmeni`, вместе с `.desktop` и иконкой.

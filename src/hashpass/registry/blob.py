@@ -12,6 +12,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from hashpass.architecture import SUPPORTED_ARCHES
 from hashpass.imagestore.store import ImageStore, StoredImage
 
 
@@ -23,6 +24,7 @@ class ImageBlobInfo:
     version: str
     parents: tuple[str, ...]
     needs_root: bool
+    architecture: str = "amd64"
 
 
 def _member_is_unsafe(name: str) -> bool:
@@ -152,7 +154,11 @@ def inspect_image_blob(path: Path) -> ImageBlobInfo:
         raise ValueError(msg)                           # noqa: TRY004  one error type for callers
     name, version = str(meta.get("name", "")), str(meta.get("version", ""))
     ImageStore.validate_ref(name, version)               # "unsafe image name/version"
-    return ImageBlobInfo(name, version, _check_parents(meta.get("parents", [])), needs_root)
+    architecture = meta.get("architecture", "amd64")
+    if architecture not in SUPPORTED_ARCHES:
+        msg = f"unsupported image architecture: {architecture!r}"
+        raise ValueError(msg)
+    return ImageBlobInfo(name, version, _check_parents(meta.get("parents", [])), needs_root, architecture)
 
 
 def blob_needs_root(path: Path) -> bool:
@@ -163,7 +169,8 @@ def blob_needs_root(path: Path) -> bool:
 def pack_image_to_file(img: StoredImage, dest: Path) -> Path:
     """Pack a stored image (meta.json + layer/) into a gzip tar file at `dest`; return dest."""
     meta = json.dumps(
-        {"name": img.name, "version": img.version, "parents": list(img.parents)},
+        {"name": img.name, "version": img.version, "parents": list(img.parents),
+         "architecture": img.architecture},
     ).encode("utf-8")
     if _layer_has_unreadable(img.layer):
         _pack_via_sudo_tar(img.layer, meta, dest)
@@ -217,10 +224,13 @@ def unpack_image_file(path: Path, dest: ImageStore, *, sudo: bool | None = None,
     pool's pinned parents, instead of what the blob itself declares (`x:1`, unpinned).
     """
     info = inspect_image_blob(path)
+    if info.architecture != dest.architecture:
+        msg = f"{info.name}:{info.version}: image is {info.architecture}, expected {dest.architecture}"
+        raise ValueError(msg)
     if as_ref is not None or parents is not None:
         name, _, version = (as_ref or f"{info.name}:{info.version}").partition(":")
         info = ImageBlobInfo(name, version, info.parents if parents is None else tuple(parents),
-                             info.needs_root)
+                             info.needs_root, info.architecture)
     use_sudo = info.needs_root if sudo is None else sudo
     if use_sudo:
         return _unpack_root_owned(path, dest, info)

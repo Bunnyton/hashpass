@@ -3,7 +3,7 @@ tags: пакеты, appimage, appdir, appimagetool, fuse
 ---
 # AppImage
 
-Один исполняемый файл на любой Linux: внутри — загрузчик (runtime) и сжатый squashfs-образ
+Один исполняемый файл для Linux выбранной архитектуры: внутри — загрузчик (runtime) и сжатый squashfs-образ
 каталога **AppDir**. При запуске runtime монтирует образ через FUSE и запускает `AppRun`.
 
     Hello.AppDir/
@@ -22,10 +22,10 @@ tags: пакеты, appimage, appdir, appimagetool, fuse
 
 ## Команды
 
-    $ appimagetool Hello.AppDir                 # → Hello-x86_64.AppImage
-    $ chmod +x Hello-x86_64.AppImage && ./Hello-x86_64.AppImage
-    $ ./Hello-x86_64.AppImage --appimage-extract       # распаковать в squashfs-root/
-    $ ./Hello-x86_64.AppImage --appimage-extract-and-run   # без FUSE
+    $ appimagetool Hello.AppDir Hello.AppImage
+    $ chmod +x Hello.AppImage && ./Hello.AppImage
+    $ ./Hello.AppImage --appimage-extract       # распаковать в squashfs-root/
+    $ ./Hello.AppImage --appimage-extract-and-run   # без FUSE
 
 Нет FUSE (контейнеры, старые системы) — `--appimage-extract-and-run` или переменная
 `APPIMAGE_EXTRACT_AND_RUN=1`.

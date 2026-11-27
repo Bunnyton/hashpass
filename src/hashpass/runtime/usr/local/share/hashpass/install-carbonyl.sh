@@ -11,7 +11,7 @@ set -eu
 
 VERSION=0.0.3
 SHA256_amd64=46a902ea29bb32f773fb4ee341423705b92345a810422b8df93eaea6a1ec7ad2
-SHA256_arm64=""                       # не закреплена: архив arm64 не сверяется
+SHA256_arm64=5b75c99138cdabe454935e2c60994adce0bd4571f16e4eecfdf867c59a1197be
 
 if [ "$(id -u)" != 0 ]; then
     echo "install-carbonyl.sh: нужен root -- запусти через sudo" >&2
@@ -47,12 +47,10 @@ if [ -z "$zip" ]; then
     else python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' "$url" "$zip"
     fi
 fi
-if [ -n "$want" ]; then
-    got=$(sha256sum "$zip" | cut -d' ' -f1)
-    if [ "$got" != "$want" ]; then
-        echo "install-carbonyl.sh: архив не тот (sha256 $got, ждали $want)" >&2
-        exit 1
-    fi
+got=$(sha256sum "$zip" | cut -d' ' -f1)
+if [ "$got" != "$want" ]; then
+    echo "install-carbonyl.sh: архив не тот (sha256 $got, ждали $want)" >&2
+    exit 1
 fi
 
 unzip -q "$zip" -d "$tmp/x"

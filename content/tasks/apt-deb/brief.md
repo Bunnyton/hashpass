@@ -10,7 +10,9 @@
 «Скачать .deb». Скачал — установил; в графической оболочке хватит двойного клика, а мы сделаем
 это из терминала. Скачать файл:
 
-    wget http://ftp.debian.org/debian/pool/main/c/cmatrix/cmatrix_2.0-3_amd64.deb
+    wget "https://deb.debian.org/debian/pool/main/c/cmatrix/cmatrix_2.0-3_$(dpkg --print-architecture).deb"
+
+В имени файла оболочка подставит архитектуру Debian. Команда `dpkg --print-architecture` покажет, что получилось: `amd64` или `arm64`.
 
 А как установить из него — **JUST GOOGLE IT!**
 

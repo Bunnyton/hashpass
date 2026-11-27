@@ -7,12 +7,20 @@ from pathlib import Path
 
 import pytest
 
+from hashpass.architecture import target_arch
 from hashpass.imagestore.store import ImageStore
 from hashpass.registry.passwords import UserStore
 from hashpass.registry.pool_settings import PoolSettings
 from hashpass.registry.server import make_server
 
 _SECRET = secrets.token_bytes(32)
+
+
+@pytest.fixture(autouse=True)
+def _legacy_images() -> Iterator[None]:
+    """Exercise existing single-variant AMD64 pools on either host architecture."""
+    with target_arch("amd64"):
+        yield
 
 
 @pytest.fixture(autouse=True)

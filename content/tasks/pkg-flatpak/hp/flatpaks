@@ -7,7 +7,7 @@ for f in $(find /home/student -name '*.flatpak' 2>/dev/null); do
     d=$(mktemp -d)
     ostree --repo="$d/r" init --mode=archive >/dev/null 2>&1 || continue
     flatpak build-import-bundle "$d/r" "$f" >/dev/null 2>&1 || continue
-    ostree --repo="$d/r" checkout -U app/org.hashpass.Pelmeni/x86_64/master "$d/a" >/dev/null 2>&1 || continue
+    ostree --repo="$d/r" checkout -U "app/org.hashpass.Pelmeni/$(flatpak --default-arch)/master" "$d/a" >/dev/null 2>&1 || continue
     m=$d/a/metadata
     grep -qx 'name=org.hashpass.Pelmeni' "$m" || continue
     cmd=$(sed -n 's/^command=//p' "$m" | head -n 1)

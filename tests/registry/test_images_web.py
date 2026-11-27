@@ -123,6 +123,27 @@ def _seed(registry, ref: str, tmp_path: Path, *, task: bool = False) -> str:
 
 
 @pytest.mark.tier2
+def test_image_card_lists_architectures_of_the_displayed_revision(registry, tmp_path):
+    opener, cookie = _author_cookie(registry)
+    client = RemoteRegistry(registry.base_url, architecture="amd64")
+    token = client.login("teacher", "pass123!")
+    stores = {}
+    for arch in ("amd64", "arm64"):
+        store = ImageStore(tmp_path / arch, architecture=arch)
+        layer = tmp_path / f"layer-{arch}"
+        layer.mkdir()
+        (layer / "machine").write_text(arch)
+        store.save("teacher/app", "1", layer, ())
+        stores[arch] = store
+    client.push(stores["amd64"], "teacher/app:1", token=token)
+    client.push(stores["amd64"], "teacher/app:1", token=token, variants={"arm64": stores["arm64"]})
+    for version, expected in (("1_v1", "AMD64"), ("1_v2", "AMD64, ARM64"), ("1", "AMD64, ARM64")):
+        status, _, page = _req(opener, "GET", f"{registry.base_url}/web/image/teacher/app:{version}", cookie=cookie)
+        assert status == HTTPStatus.OK
+        assert f"Архитектуры</span> <span class='mono'>{expected}</span>" in page
+
+
+@pytest.mark.tier2
 def test_push_attachment_and_web_download(registry, tmp_path):
     registry.users.add("dev", "pass123!", role="admin", group="")   # attaches to an un-namespaced ref
     _seed(registry, "lab:1", tmp_path)

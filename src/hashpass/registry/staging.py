@@ -7,6 +7,7 @@ AttachmentStore and a SourceStore, all keyed by `name:tag` like the real ones, a
 (who opened it, for which tag, publish flags). Areas older than a day are swept.
 """
 import json
+import os
 import secrets
 import shutil
 import time
@@ -31,9 +32,35 @@ class Staging:
             raise ValueError(msg)
         self.sid = sid
         self.dir = Path(root) / STAGING_DIR / sid
-        self.images = ImageStore(self.dir / "images")
+        self.images = ImageStore(self.dir / "images", architecture="amd64")
+        self.arm64 = ImageStore(self.dir / "arm64", architecture="arm64")
         self.attachments = AttachmentStore(self.dir / "attachments")
         self.sources = SourceStore(self.dir / "sources")
+
+    def reuse_blob(self, source: ImageStore, ref: str, tag: str, digest: str) -> bool:
+        """Hard-link an immutable published blob into staging when its previously pushed digest matches."""
+        target = self.images if source.architecture == "amd64" else self.arm64
+        try:
+            img = source.get(ref)
+            if not digest or img.digest != digest or img.origin:
+                return False
+            path = source.blob_path_of(img)
+            if path is None:
+                return False
+            # The committed record has pinned parents. Keep the refs declared in the blob so
+            # commit resolves them again, including a parent published just before this child.
+            meta = json.loads((img.layer.parent / "meta.json").read_text(encoding="utf-8"))
+            if "declared_parents" not in meta:   # legacy metadata: let the client upload once
+                return False
+            link = self.dir / f"reuse-{source.architecture}"
+            try:
+                os.link(path, link)
+            except OSError:
+                return False                     # filesystems without hard links can still take the upload
+            target.publish_blob(img.name, tag, link, digest=digest, parents=tuple(meta["declared_parents"]))
+        except (FileNotFoundError, KeyError):
+            return False                         # a deletion raced begin: request a full upload
+        return True
 
     @property
     def intent(self) -> dict:

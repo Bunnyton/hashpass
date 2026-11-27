@@ -13,6 +13,7 @@ from pkg-deb:1
 run apt-get update >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends flatpak ostree >/dev/null 2>&1
 # data: data/hello-app — руками: образец приложения, его упаковывают здесь же
 copy data/hello-app /home/student/flatpak/hello-app
+run cd /home/student/flatpak/hello-app && sed "s/@ARCH@/$(flatpak --default-arch)/g" metadata.in > metadata && rm metadata.in
 run chown -R student:student /home/student/flatpak
 run runuser -u student -- sh -c 'cd /home/student/flatpak && flatpak build-finish hello-app --command=hello >/dev/null 2>&1 && flatpak build-export repo hello-app >/dev/null 2>&1 && flatpak build-bundle repo hello.flatpak org.example.Hello >/dev/null 2>&1'
 run test -f /home/student/flatpak/hello.flatpak
@@ -40,7 +41,7 @@ stage
     cd /home/student
     mkdir -p pelmeni-app/files/bin
     cp pelmeni/pelmeni pelmeni-app/files/bin/
-    printf '%s\n' '[Application]' 'name=org.hashpass.Pelmeni' 'runtime=org.freedesktop.Platform/x86_64/24.08' 'sdk=org.freedesktop.Sdk/x86_64/24.08' > pelmeni-app/metadata
+    sed -e 's/^name=.*/name=org.hashpass.Pelmeni/' -e '/^command=/d' /home/student/flatpak/hello-app/metadata > pelmeni-app/metadata
     flatpak build-finish pelmeni-app --command=pelmeni
     flatpak build-export repo pelmeni-app
     flatpak build-bundle repo pelmeni.flatpak org.hashpass.Pelmeni

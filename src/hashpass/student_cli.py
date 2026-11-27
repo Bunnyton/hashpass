@@ -4,8 +4,8 @@ import sys
 from collections.abc import Sequence
 
 from hashpass import cli, my_courses, uninstall, version
+from hashpass.architecture import SUPPORTED_ARCHES, current_arch, target_arch
 from hashpass.author_cli import add_author_commands, dispatch_author
-from hashpass.emulation import ensure_x86_emulation, rosetta_advice
 from hashpass.sudo import ensure_sudo
 
 _NEEDS_SUDO = (None, "run", "pull")   # these unpack/run containers via `sudo …`
@@ -33,6 +33,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_logout.add_argument("--pool", help="адрес пула (иначе $HASHPASS_POOL или сохранённый)")
     p_pull = sub.add_parser("pull", help="без аргумента — задания текущего курса; с ref — образ/задание")
     p_pull.add_argument("ref", nargs="?", help="образ или задание на пуле, например alice/lab:1")
+    p_pull.add_argument("--if-missing", action="store_true", help="использовать уже загруженную версию и её слои")
+    p_pull.add_argument("--arch", choices=SUPPORTED_ARCHES, help="архитектура для сборщика (по умолчанию архитектура хоста)")
     p_pull.add_argument("registry", nargs="?", help="адрес пула (по умолчанию — сохранённый)")
     p_run = sub.add_parser("run", help="запустить: номер или задание курса — с зачётом; "
                                        "другой образ — без зачёта")
@@ -68,8 +70,6 @@ def _dispatch(env: cli.Home, args: argparse.Namespace) -> int:   # noqa: PLR0911
     if command in _NEEDS_SUDO:   # ask for the password HERE, in the plain terminal, not under the TUI
         say = lambda s: (sys.stdout.write(s), sys.stdout.flush())  # noqa: E731
         ensure_sudo(say)
-        ensure_x86_emulation(say)    # an ARM machine runs the x86_64 images through qemu
-        rosetta_advice(say)          # a Mac VM: Rosetta is faster and surer than qemu (2026-11-05)
     if command is None:
         return cli.cmd_pool_home(env)
     authored = dispatch_author(env, args)
@@ -85,7 +85,13 @@ def _dispatch(env: cli.Home, args: argparse.Namespace) -> int:   # noqa: PLR0911
         return cli.cmd_logout(env, args.registry or args.pool)
     if command == "pull":
         if args.ref:
-            return cli.cmd_pull(env, args.ref, args.registry)
+            with target_arch(args.arch or current_arch()):
+                if args.if_missing and cli.has_local_closure(env, args.ref):
+                    return 0
+                return cli.cmd_pull(env, args.ref, args.registry)
+        if args.arch or args.if_missing:
+            msg = "--arch и --if-missing применяются к явной ссылке на образ"
+            raise ValueError(msg)
         return cli.cmd_pool_pull(env)
     if command == "solution":
         return cli.cmd_solution(env, args.task)

@@ -83,7 +83,7 @@ def test_ensure_base_pulls_legacy_base_once(registry, tmp_path, monkeypatch):
 def test_ensure_base_falls_back_to_local_build_when_pool_lacks_it(registry, tmp_path, monkeypatch):
     built: list[Path] = []
 
-    def fake_build(dest: Path, *, from_tar: Path) -> Path:  # noqa: ARG001
+    def fake_build(dest: Path, *, from_tar: Path, arch: str) -> Path:  # noqa: ARG001
         (dest / "etc").mkdir(parents=True, exist_ok=True)
         (dest / "etc" / "hp-base-version").write_text(runtime_stamp() + "\n", encoding="utf-8")
         built.append(dest)
@@ -120,7 +120,7 @@ def test_ensure_base_reuses_local_base_when_pool_unreachable(registry, tmp_path,
 def test_ensure_base_builds_locally_when_pool_unreachable_and_nothing_local(tmp_path, monkeypatch):
     built: list[Path] = []
 
-    def fake_build(dest: Path, *, from_tar: Path) -> Path:  # noqa: ARG001
+    def fake_build(dest: Path, *, from_tar: Path, arch: str) -> Path:  # noqa: ARG001
         (dest / "etc").mkdir(parents=True, exist_ok=True)
         (dest / "etc" / "hp-base-version").write_text(runtime_stamp() + "\n", encoding="utf-8")
         built.append(dest)

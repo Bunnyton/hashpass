@@ -17,13 +17,14 @@ hello-app/
         └── hello
 ```
 
-`metadata` — ini-файл:
+`metadata` — ini-файл. Архитектуру для строк `runtime` и `sdk` покажет
+`flatpak --default-arch`. Пример для `aarch64`:
 
 ```ini
 [Application]
 name=org.example.Hello
-runtime=org.freedesktop.Platform/x86_64/24.08
-sdk=org.freedesktop.Sdk/x86_64/24.08
+runtime=org.freedesktop.Platform/aarch64/24.08
+sdk=org.freedesktop.Sdk/aarch64/24.08
 ```
 
 Обычно всё делает `flatpak-builder` по манифесту: скачивает runtime и SDK, собирает программу в

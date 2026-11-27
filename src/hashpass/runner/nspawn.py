@@ -6,6 +6,8 @@ import uuid
 from pathlib import Path
 
 from hashpass import apparmor
+from hashpass.architecture import current_arch
+from hashpass.crossbuild import build_nspawn
 from hashpass.machines import machine_name
 from hashpass.overlay import overlay_mount, overlay_umount
 
@@ -26,6 +28,7 @@ class NspawnRunner:
         *,
         base_tar: Path | None = None,
         base_dir: Path | None = None,
+        shared_lower: Path | None = None,
     ) -> None:
         """
         Initialize with a work directory and a base rootfs source.
@@ -34,11 +37,12 @@ class NspawnRunner:
             workdir: Path to the work directory (holds lower/upper/work/mnt).
             base_tar: Optional tarball to extract as the base rootfs layer.
             base_dir: Optional directory to copy as the base rootfs layer.
+            shared_lower: Completed immutable base snapshot for repeated derivations of one task.
 
         """
         self._wd = Path(workdir)
         self._base_tar, self._base_dir = base_tar, base_dir
-        self._lower = self._wd / "lower"
+        self._lower = shared_lower or self._wd / "lower"
         self._upper = self._wd / "upper"
         self._work = self._wd / "work"
         self._mnt = self._wd / "mnt"
@@ -98,14 +102,13 @@ class NspawnRunner:
         """
         if binds:
             return self._run_bound(argv, binds, setenv or {}, user=user)
-        user_flag = [f"--user={user}"] if user else []
         p = subprocess.run(
             # --console=pipe: connect the command's stdio to our pipes directly. Without it nspawn
             # defaults to --console=interactive and ALLOCATES A PTY per run; derivation does dozens
             # of these per build, so the ptys pile up against the global kernel.pty.max and later
             # starve the interactive console's script(1) ("No space left on device").
-            ["sudo", "systemd-nspawn", "-q", "--console=pipe", "--register=no", "-M", machine_name(),
-             *user_flag, "-D", str(self._mnt), *argv],
+            build_nspawn(["sudo", "systemd-nspawn", "-q", "--console=pipe", "--register=no", "-M", machine_name(),
+                          "-D", str(self._mnt)], argv, arch=current_arch(), user=user),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -185,13 +188,11 @@ class NspawnRunner:
             # Same locale as the student's console (hp-console exports C.UTF-8), so references
             # derived here match what `wc -m`/`grep -i` print there on Cyrillic data.
             extra += [f"--setenv={key}={val}" for key, val in {"LANG": "C.UTF-8", **setenv}.items()]
-            if user:
-                extra.append(f"--user={user}")
             p = subprocess.run(
                 # --console=pipe: no per-run pty (see the note in run()); handlers run dozens of
                 # times too, so this keeps them off the kernel.pty.max budget.
-                ["sudo", "systemd-nspawn", "-q", "--console=pipe", "--register=no", "-M", machine_name(),
-                 *extra, "-D", str(mnt), *argv],
+                build_nspawn(["sudo", "systemd-nspawn", "-q", "--console=pipe", "--register=no", "-M", machine_name(),
+                              *extra, "-D", str(mnt)], argv, arch=current_arch(), user=user),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

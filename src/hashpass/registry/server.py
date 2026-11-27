@@ -30,6 +30,7 @@ from flask import Flask, Response, g, redirect, request, send_file
 from werkzeug.serving import WSGIRequestHandler
 from werkzeug.serving import make_server as _wsgi_make_server
 
+from hashpass.architecture import SUPPORTED_ARCHES
 from hashpass.imagestore.store import ImageStore, did_you_mean
 from hashpass.key import global_key
 from hashpass.registry import courses as course_model
@@ -284,7 +285,8 @@ class PoolServer:
                  config_path: Path | None = None, catalog_path: Path | None = None,
                  progress_path: Path | None = None, attachments_path: Path | None = None) -> None:
         """Wire stores + HMAC secret + on-disk paths into a Flask WSGI app built by `_build_app`."""
-        self.store = store
+        self.store = store if store.architecture == "amd64" else ImageStore(store.root, architecture="amd64")
+        self.arm64 = ImageStore(store.root / ".variants" / "arm64", architecture="arm64")
         self.users = users
         self.secret = secret
         self.config = config or ServerConfig()
@@ -338,6 +340,11 @@ class PoolServer:
         """Return the image digest of `ref` (a tag means its newest revision); '' if there is none."""
         name, _, version = ref.partition(":")
         live = self.resolve(name, version or "latest")
+        if live:
+            tag, n, _ = parse_version(live.partition(":")[2])
+            revision = self.repo(name).get(tag, n) if n is not None else None
+            if revision:
+                return revision.approval_digest
         try:
             return (self.store.get(live).digest or "") if live else ""
         except KeyError:
@@ -355,7 +362,7 @@ class PoolServer:
         name, _, tag = entry.ref.partition(":")
         for rev in reversed(self.repo(name).revisions(tag)):
             if rev.task_digest == entry.approved_digest and (
-                    not entry.approved_image or rev.image_digest == entry.approved_image):
+                    not entry.approved_image or rev.approval_digest == entry.approved_image):
                 ref = f"{name}:{revision_version(tag, rev.n)}"
                 return ref if self.store.exists(ref) else None
         if self.store.exists(entry.ref):              # a pool not yet moved to revisions
@@ -494,6 +501,7 @@ class PoolServer:
                 shutil.rmtree(self.attachments().ref_path(rev_ref), ignore_errors=True)
             with contextlib.suppress(ValueError, OSError):
                 shutil.rmtree(self.store.dir(r_name, r_version), ignore_errors=True)
+                shutil.rmtree(self.arm64.dir(r_name, r_version), ignore_errors=True)
 
     def _purge_rejected(self) -> None:
         """
@@ -569,7 +577,14 @@ class PoolServer:
         self.people = SearchWeb(self)
         self.people.register(app)
         app.before_request(self._legacy_catalog_gone)
+        app.after_request(self._mark_architecture)
         return app
+
+    @staticmethod
+    def _mark_architecture(response: Response) -> Response:
+        if (request.view_args or {}).get("arm64"):
+            response.headers["X-Hashpass-Architecture"] = "arm64"
+        return response
 
     def _register_routes(self, app: Flask) -> None:  # noqa: PLR0915  (one line per route)
         # public / installers
@@ -605,6 +620,14 @@ class PoolServer:
                          methods=["PUT"])
         app.add_url_rule("/progress", "progress_api", self._route_progress, methods=["GET"])
         app.add_url_rule("/images", "images_api", self._route_images, methods=["GET"])
+        app.add_url_rule("/multi/revisions/<path:tail>", "paired_begin", self._revision_begin,
+                         methods=["POST"], defaults={"paired": True})
+        app.add_url_rule("/arch/arm64/image/<path:tail>", "arm64_image", self._route_image_blob,
+                         methods=["GET", "HEAD", "PUT"], defaults={"arm64": True})
+        app.add_url_rule("/arch/arm64/task/<path:tail>", "arm64_task", self._route_task_blob,
+                         methods=["GET", "PUT"], defaults={"arm64": True})
+        app.add_url_rule("/arch/arm64/closure/<path:tail>", "arm64_closure", self._route_closure,
+                         methods=["GET"], defaults={"arm64": True})
         # blobs (name may be multi-segment; last segment is the version)
         app.add_url_rule("/image/<path:tail>", "image_blob", self._route_image_blob,
                          methods=["GET", "HEAD", "PUT"])
@@ -1104,6 +1127,10 @@ class PoolServer:
         boxes = self.pool_perms(user)                     # the effective ones: the owner has all
         return self._json(HTTPStatus.OK, profile | {"perms": [k for k in perms.KEYS if k in boxes]})
 
+    @staticmethod
+    def _read_arch() -> str:
+        return request.headers.get("X-Hashpass-Architecture", "amd64") if request else "amd64"
+
     def _route_catalog(self) -> Response:
         """
         Return the ordered catalog.
@@ -1124,7 +1151,15 @@ class PoolServer:
         if course is not None:                        # after the move to courses (spec §9)
             return self._json(HTTPStatus.OK, {"catalog": self._course_rows(course, user)})
         self._purge_rejected()
-        return self._json(HTTPStatus.OK, {"catalog": self._catalog_rows(user)})
+        rows = self._catalog_rows(user)
+        if self._read_arch() == "arm64":
+            for row in rows:
+                name, _, tag = row["ref"].partition(":")
+                served = self._view_revision(user, name, tag) or ""
+                _, n, _ = parse_version(served.partition(":")[2])
+                rev = self.repo(name).get(tag, n) if n else None
+                row["digest"] = rev.grader_digest("arm64") if rev else ""
+        return self._json(HTTPStatus.OK, {"catalog": rows})
 
     _LEGACY_WRITES = ("/catalog/layout", "/catalog/hidden", "/catalog/move", "/catalog/block",
                       "/catalog/approve", "/catalog/reject", "/web/catalog/add", "/web/catalog/remove",
@@ -1179,7 +1214,7 @@ class PoolServer:
                 ref = f"{task['repo']}:{task['tag']}"
                 solved = self._solved_n(mine.get(ref), task["repo"], task["tag"])
                 rows.append({"number": len(rows) + 1, "name": task["repo"], "version": task["tag"],
-                             "ref": ref, "digest": rev.task_digest if rev else "", "n": n,
+                             "ref": ref, "digest": rev.grader_digest(self._read_arch()) if rev else "", "n": n,
                              "block_id": block["id"], "block_name": block["name"],
                              "available": visible, "hidden": task.get("hidden", False),
                              "block_open": block.get("open", True), "course": course.ref}
@@ -1213,7 +1248,7 @@ class PoolServer:
                 continue
             rev = self.repo(prop["repo"]).get(prop["tag"], int(prop.get("n") or 0))
             rows.append({"number": len(rows) + 1, "name": prop["repo"], "version": prop["tag"], "ref": ref,
-                         "digest": rev.task_digest if rev else "", "n": int(prop.get("n") or 0),
+                         "digest": rev.grader_digest(self._read_arch()) if rev else "", "n": int(prop.get("n") or 0),
                          "block_id": "proposals", "block_name": "Мои предложения", "available": False,
                          "preview": True, "hidden": False, "block_open": False, "course": course.ref,
                          "owner": user} | said | ({"rejected": True} if state == "rejected" else {}))
@@ -1232,7 +1267,9 @@ class PoolServer:
             return None
         if rec.get("n"):
             return int(rec["n"])
-        return next((r.n for r in self.repo(repo).revisions(tag) if r.task_digest == rec.get("digest")), None)
+        digest = rec.get("digest")
+        return next((r.n for r in self.repo(repo).revisions(tag)
+                     if digest and digest in (r.task_digest, r.grader_digest("arm64"))), None)
 
     def _catalog_rows(self, user: str) -> list[dict[str, object]]:
         """
@@ -1269,7 +1306,12 @@ class PoolServer:
         entry = self.catalog().find(ref)
         if entry is None:
             return self._not_found(ref)
-        if seen and seen != entry.digest:             # re-pushed since the admin looked at it
+        expected = entry.digest
+        if self._read_arch() == "arm64":
+            name, _, tag = ref.partition(":")
+            latest = self.repo(name).latest(tag)
+            expected = latest.grader_digest("arm64") if latest else ""
+        if seen and seen != expected:             # re-pushed since the admin looked at it
             return self._json(HTTPStatus.CONFLICT, {
                 "error": f"{ref} перезалили, пока вы его смотрели — обновите каталог и проверьте снова"})
         if self.catalog().approve(ref, image=self._image_digest(ref)) is None:
@@ -1435,7 +1477,15 @@ class PoolServer:
             # credited once -- final: a re-run neither rewrites the record nor adds a solution
             return self._json(HTTPStatus.OK, {"status": "passed",
                                               "global_key": global_key(self.secret, user, task_ref)})
-        if digest not in (entry.digest, entry.approved_digest):
+        allowed = {entry.digest, entry.approved_digest}
+        if self._read_arch() == "arm64":
+            name, _, tag = task_ref.partition(":")
+            index = self.repo(name)
+            approved = self._approved_rev(entry) or ""
+            _, n, _ = parse_version(approved.partition(":")[2])
+            revisions = [index.latest(tag), index.get(tag, n) if n else None]
+            allowed = {r.grader_digest("arm64") for r in revisions if r}
+        if not digest or digest not in allowed:
             prog.record(user, task_ref, status="failed", ts=_now(), digest=digest,
                         history=history, authenticity=authenticity)
             return self._json(HTTPStatus.OK, {"status": "failed", "reason": "digest-mismatch"})
@@ -1466,7 +1516,7 @@ class PoolServer:
         if self._credited(user, task_ref):
             return self._json(HTTPStatus.OK, {"status": "passed",
                                               "global_key": global_key(self.secret, user, task_ref)})
-        rev = next((r for r in self.repo(repo).revisions(tag) if digest and r.task_digest == digest), None)
+        rev = next((r for r in self.repo(repo).revisions(tag) if digest and r.grader_digest(self._read_arch()) == digest), None)
         if rev is None:
             return self._json(HTTPStatus.OK, {"status": "failed", "reason": "digest-mismatch"})
         if not passed:
@@ -1495,12 +1545,13 @@ class PoolServer:
             return self._json(HTTPStatus.OK, {"status": "passed",
                                               "global_key": global_key(self.secret, user, task_ref)})
         prog = self.progress()
-        older = next((r.n for r in self.repo(repo).revisions(tag)
-                      if r.n < n and digest and r.task_digest == digest), None)
-        if older is not None:                     # a copy from before the course moved on: still a pass
-            n, rev = older, self.repo(repo).get(tag, older)
-            extra = {"course": course.ref, "n": n}
-        if rev is None or digest != rev.task_digest:
+        if digest and (rev is None or digest != rev.grader_digest(self._read_arch())):
+            older = next((r for r in reversed(self.repo(repo).revisions(tag))
+                          if r.n < n and r.grader_digest(self._read_arch()) == digest), None)
+            if older is not None:                 # a copy from before the course moved on: still a pass
+                rev = older
+                extra = {"course": course.ref, "n": rev.n}
+        if rev is None or not digest or digest != rev.grader_digest(self._read_arch()):
             prog.record(user, task_ref, status="failed", ts=_now(), digest=digest, history=history,
                         authenticity=authenticity, extra=extra)
             return self._json(HTTPStatus.OK, {"status": "failed", "reason": "digest-mismatch"})
@@ -1620,6 +1671,8 @@ class PoolServer:
             img = self.store.get(ref)
             name, _, version = ref.partition(":")
             tag, n, _latest = parse_version(version)
+            if n is not None and self.repo(name).get(tag, n) is None:
+                continue                    # a deleted revision or a push still assembling its variants
             is_task = (img.layer.parent / "task").exists()
             entry = entries.get(f"{name}:{tag}")
             info = att.describe(ref)
@@ -1650,17 +1703,21 @@ class PoolServer:
                       for r in (self._approved_rev(e),)}
             rows = [r for r in rows if r["ref"] in served or self._may_write(user, str(r["repo"]))
                     or (f"{r['repo']}:{r['tag']}" not in catalogued and r["kind"] != "task")]
+        if self._read_arch() == "arm64":
+            rows = [r | {"digest": self.arm64.get(r["ref"]).digest} for r in rows if self._has_arm_variant(r["ref"])]
         return self._json(HTTPStatus.OK, {"images": rows})
 
     # -- routes: blobs (image / task / closure / attachment) ----------------
 
     _UPLOAD_CHUNK = 1 << 20
 
-    def _route_image_blob(self, tail: str) -> Response:
+    def _route_image_blob(self, tail: str, *, arm64: bool = False) -> Response:  # noqa: PLR0911
         parts = self._split_ref(tail)
         if parts is None:
             return self._empty(HTTPStatus.NOT_FOUND)
         name, version = parts
+        if arm64 and request.method == "PUT" and not request.args.get("staging"):
+            return self._empty(HTTPStatus.CONFLICT)
         if request.method == "PUT":
             user, err = self._authorize_write(name, version)
             if err is not None:
@@ -1668,27 +1725,31 @@ class PoolServer:
             st, err = self._staging_for(user, name, version)
             if err is not None:
                 return err
-            resp = self._receive_image(name, version, st.images)
+            if arm64 and not st.intent.get("paired"):
+                return self._empty(HTTPStatus.CONFLICT)
+            resp = self._receive_image(name, version, st.arm64 if arm64 else st.images)
             if resp.status_code != HTTPStatus.CREATED or request.args.get("staging"):
                 return resp
             return self._legacy_commit(user, name, version, st)   # an old client: commit at once
-        return self._serve_image_for(name, version)
+        return self._serve_image_for(name, version, self.arm64 if arm64 else self.store)
 
-    def _serve_image_for(self, name: str, version: str) -> Response:
+    def _serve_image_for(self, name: str, version: str, store: ImageStore) -> Response:
         """HEAD/GET an image: the revision this caller gets (`_view_revision`), named in `X-Image-Ref`."""
         ref = f"{name}:{version}"
         served = self._view_revision(self._token_user(), name, version)
         if served is None:
             return self._not_found_head(ref) if request.method == "HEAD" else self._not_found(ref)
+        if store is self.arm64 and not self._has_arm_variant(served):
+            return self._missing_arm64(ref)
         if served.startswith(_COPY):
             return self._serve_copy_blob(served.removeprefix(_COPY))
         if request.method == "HEAD":
-            img = self.store.get(served)
+            img = store.get(served)
             resp = self._empty(HTTPStatus.OK)
             if img.digest:
                 resp.headers["X-Image-Digest"] = img.digest
         else:
-            resp = self._serve_image_blob(served)
+            resp = self._serve_image_blob(served, store)
         resp.headers["X-Image-Ref"] = served
         return resp
 
@@ -1710,7 +1771,7 @@ class PoolServer:
         resp.headers["X-Image-Ref"] = ref
         return resp
 
-    def _serve_image_blob(self, ref: str) -> Response:
+    def _serve_image_blob(self, ref: str, store: ImageStore) -> Response:
         """
         GET an image blob: ONE meta read gives both the digest and the file.
 
@@ -1718,12 +1779,12 @@ class PoolServer:
         only after we hold the fd -- the body always matches the `X-Image-Digest` sent with it.
         """
         try:
-            img = self.store.get(ref)
+            img = store.get(ref)
         except KeyError:
             return self._not_found(ref)
         if not img.blob:                      # legacy record (layer/ only): pack on the fly
             return self._blob(HTTPStatus.OK, pack_image(img))
-        path = self.store.blob_path_of(img)
+        path = store.blob_path_of(img)
         try:
             f = path.open("rb") if path is not None else None
         except FileNotFoundError:
@@ -1770,6 +1831,8 @@ class PoolServer:
                     out.write(chunk)
             info = inspect_image_blob(tmp)
             _check_image_ref(info, name, version)
+            if info.architecture != store.architecture:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": f"ожидался {store.architecture}, получен {info.architecture}"})
             img = store.publish_blob(name, version, tmp, parents=info.parents,
                                      digest=digest.hexdigest())
         except (ValueError, OSError, tarfile.TarError):
@@ -1781,16 +1844,18 @@ class PoolServer:
             resp.headers["X-Image-Digest"] = img.digest
         return resp
 
-    def _route_task_blob(self, tail: str) -> Response:
+    def _route_task_blob(self, tail: str, *, arm64: bool = False) -> Response:
         parts = self._split_ref(tail)
         if parts is None:
             return self._empty(HTTPStatus.NOT_FOUND)
         name, version = parts
+        if arm64 and request.method == "PUT" and not request.args.get("staging"):
+            return self._empty(HTTPStatus.CONFLICT)
         if request.method == "DELETE":
             return self._task_delete(name, version)
         if request.method == "PUT":
-            return self._task_put(name, version)
-        return self._task_get(name, version)
+            return self._task_put(name, version, arm64=arm64)
+        return self._task_get(name, version, arm64=arm64)
 
     def _task_delete(self, name: str, version: str) -> Response:
         """Remove a task from the pool: its author (namespace owner) or an admin."""
@@ -1809,7 +1874,7 @@ class PoolServer:
         self._delete_task(ref)
         return self._empty(HTTPStatus.OK)
 
-    def _task_put(self, name: str, version: str) -> Response:
+    def _task_put(self, name: str, version: str, *, arm64: bool) -> Response:
         """`push --task [--block B]`: the task's grader into the staging area (+ publish intent)."""
         user, err = self._authorize_write(name, version)
         if err is not None:
@@ -1818,7 +1883,9 @@ class PoolServer:
         if err is not None:
             return err
         try:
-            task_dir = st.images.dir(name, version) / "task"
+            if arm64 and not st.intent.get("paired"):
+                return self._empty(HTTPStatus.CONFLICT)
+            task_dir = (st.arm64 if arm64 else st.images).dir(name, version) / "task"
             unpack_task(request.get_data(cache=False, as_text=False), task_dir)
         except (ValueError, OSError, tarfile.TarError):
             return self._empty(HTTPStatus.BAD_REQUEST)
@@ -1829,7 +1896,7 @@ class PoolServer:
         resp = self._legacy_commit(user, name, version, st)
         return self._empty(HTTPStatus.CREATED) if resp.status_code < HTTPStatus.BAD_REQUEST else resp
 
-    def _task_get(self, name: str, version: str) -> Response:
+    def _task_get(self, name: str, version: str, *, arm64: bool) -> Response:  # noqa: PLR0911
         """Send a task's grader (never public) of the revision this caller gets."""
         ref = f"{name}:{version}"
         user = self._token_user()
@@ -1838,12 +1905,14 @@ class PoolServer:
         served = self._view_revision(user, name, version)
         if served is None:
             return self._not_found(ref)
+        if arm64 and not self._has_arm_variant(served):
+            return self._missing_arm64(ref)
         if served.startswith(_COPY):
             copy_task = ApprovedStore(Path(self.store.root) / "approved").task_dir(ref)
             if copy_task is None:
                 return self._empty(HTTPStatus.NOT_FOUND)
             return self._blob(HTTPStatus.OK, pack_task(copy_task))
-        task_dir = self.store.get(served).layer.parent / "task"
+        task_dir = (self.arm64 if arm64 else self.store).get(served).layer.parent / "task"
         if not task_dir.exists():
             return self._empty(HTTPStatus.NOT_FOUND)
         resp = self._blob(HTTPStatus.OK, pack_task(task_dir))
@@ -1928,7 +1997,7 @@ class PoolServer:
             return "", "", "", self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         return user, name, tag, None
 
-    def _revision_begin(self, tail: str) -> Response:
+    def _revision_begin(self, tail: str, *, paired: bool = False) -> Response:
         data = request.get_json(silent=True) or {}
         data = data if isinstance(data, dict) else {}
         proposal = self._proposal_target(tail) if data.get("propose") else None
@@ -1941,13 +2010,22 @@ class PoolServer:
             return err
         sweep_stale(self.store.root)
         st = new_staging(self.store.root, owner=user, name=name, tag=tag)
+        if paired:
+            st.save_intent(st.intent | {"paired": True})
         base = str(data.get("base", ""))
         if base:                                       # the base it was built on (an implicit FROM)
             st.save_intent(st.intent | {"base": base})
+        reply = {"staging": st.sid, "name": name}
+        if paired:
+            reply["architectures"] = list(SUPPORTED_ARCHES)
+            cached = data.get("blobs")
+            if isinstance(cached, dict) and (live := self.resolve(name, tag)):
+                reply["reused"] = [store.architecture for store in (self.store, self.arm64)
+                                   if st.reuse_blob(store, live, tag, cached.get(store.architecture, ""))]
         if proposal is not None:
             st.save_intent(st.intent | {"propose_to": target})
-            return self._json(HTTPStatus.CREATED, {"staging": st.sid, "name": name, "proposal_to": target})
-        return self._json(HTTPStatus.CREATED, {"staging": st.sid, "name": name})
+            reply["proposal_to"] = target
+        return self._json(HTTPStatus.CREATED, reply)
 
     def _proposal_target(self, tail: str) -> tuple[str, str] | Response | None:
         """
@@ -2126,10 +2204,16 @@ class PoolServer:
         ref = f"{name}:{revision_version(tag, n)}"
         made: list[Path] = []
         try:
-            made.append(self.store.dir(name, revision_version(tag, n)))
-            self.store.link_revision(src_ref, name, revision_version(tag, n), parents=img.parents)
-            if img.base:                                # the base it stands on comes along
-                self._set_meta_field(made[0], "base", img.base)
+            stores = (self.store, self.arm64) if src_rev and src_rev.variants else (self.store,)
+            for store in stores:
+                source = store.get(src_ref)
+                dest = store.dir(name, revision_version(tag, n))
+                made.append(dest)
+                store.link_revision(src_ref, name, revision_version(tag, n), parents=source.parents)
+                if source.base:
+                    self._set_meta_field(dest, "base", source.base)
+                if source.origin or source.name != name:
+                    self._set_meta_field(dest, "origin", source.origin or src_ref)
             for live in (self.attachments(), self.sources()):
                 src_dir, out = live._dir(src_ref), live._dir(ref)            # noqa: SLF001
                 if src_dir.is_dir():
@@ -2139,6 +2223,7 @@ class PoolServer:
             idx.add(tag, {"image_digest": img.digest or "",
                           "task_digest": src_rev.task_digest if src_rev else (
                               task_digest(task) if task.is_dir() else ""),
+                          "variants": src_rev.variants if src_rev else {},
                           "parents": list(img.parents), "by": by, "merged_from": merged_from,
                           "message": message, "accepted_by": accepted_by})
         except BaseException:
@@ -2371,6 +2456,7 @@ class PoolServer:
         below = [*img.parents, *([img.base] if img.base else [])]
         with contextlib.suppress(ValueError, OSError):
             shutil.rmtree(self.store.dir(r_name, version), ignore_errors=True)
+            shutil.rmtree(self.arm64.dir(r_name, version), ignore_errors=True)
         for parent in below:
             p_name, _, p_version = parent.partition(":")
             p_tag, p_n, _ = parse_version(p_version)
@@ -2479,7 +2565,41 @@ class PoolServer:
         p_name, _, p_version = parent.partition(":")
         return self.resolve(p_name, p_version or "latest")
 
-    def _commit(self, user: str, name: str, tag: str, st: Staging, *,  # noqa: PLR0911, C901
+    def _variant_manifest(self, st: Staging, ref: str, parents: list[str], base: str | None,
+                          grader: str) -> dict:
+        """Validate the complete pair against the pinned dependency revisions before publication."""
+        if not st.intent.get("paired"):
+            return {}
+        if not (st.images.exists(ref) and st.arm64.exists(ref)):
+            msg = f"{ref}: нужны образы amd64 и arm64"
+            raise ValueError(msg)
+        amd = st.images.get(ref)
+        arm = st.arm64.get(ref)
+        if arm.parents != amd.parents:
+            msg = f"{ref}: разные родители amd64 и arm64"
+            raise ValueError(msg)
+        for dependency in [*parents, *([base] if base else [])]:
+            if not self._has_arm_variant(dependency):
+                msg = f"{dependency}: нет варианта arm64"
+                raise ValueError(msg)
+        arm_task = arm.layer.parent / "task"
+        if arm_task.is_dir() != bool(grader) or (amd.layer.parent / "task").is_dir() != bool(grader):
+            msg = f"{ref}: нужны задания amd64 и arm64"
+            raise ValueError(msg)
+        return {img.architecture: {"image_digest": img.digest, "task_digest": td,
+                                   "parents": parents, "base": base}
+                for img, td in ((amd, grader), (arm, task_digest(arm_task) if arm_task.is_dir() else ""))}
+
+    @staticmethod
+    def _publish_layer(staged: Path, dest: Path, name: str, version: str, parents: list[str]) -> None:
+        """Install one staged variant under its revision ref before the shared index is published."""
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        staged.rename(dest)
+        meta = json.loads((dest / "meta.json").read_text(encoding="utf-8"))
+        meta.update({"name": name, "version": version, "declared_parents": meta["parents"], "parents": parents})
+        (dest / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    def _commit(self, user: str, name: str, tag: str, st: Staging, *,  # noqa: PLR0911, PLR0912, PLR0915, C901
                 message: str = "") -> Response:
         """
         Turn a staging area into revision `tag_vN` (spec §2.3), atomically under the repo lock.
@@ -2497,7 +2617,7 @@ class PoolServer:
             latest = idx.latest(tag)
             latest_ref = f"{name}:{revision_version(tag, latest.n)}" if latest else None
             if not has_image and latest_ref is None:
-                if self.store.exists(ref_tag) and staged_task.is_dir():
+                if not st.intent.get("paired") and self.store.exists(ref_tag) and staged_task.is_dir():
                     return self._commit_unmigrated(name, tag, st)
                 st.remove()
                 return self._json(HTTPStatus.NOT_FOUND, {"error": f"нечего фиксировать: у {ref_tag} нет образа на пуле"})
@@ -2528,6 +2648,10 @@ class PoolServer:
             if raw_base and base is None:
                 st.remove()
                 return self._json(HTTPStatus.CONFLICT, {"error": f"базовый образ {raw_base} не найден на пуле — отправьте его первым (hashpass push base)"})
+            try:
+                variants = self._variant_manifest(st, ref_tag, pinned, base, t_digest)
+            except ValueError as exc:
+                return self._json(HTTPStatus.CONFLICT, {"error": str(exc)})
             prev_base = self.store.get(latest_ref).base if latest_ref else None
             # attachments: compare the files only (their index records upload times)
             changed_files = any(
@@ -2536,11 +2660,13 @@ class PoolServer:
                 for kind, live, sub in (("attachments", self.attachments(), "files"),
                                         ("sources", self.sources(), "."))
             ) if latest_ref else False
-            if (latest is not None and not changed_files
+            if (latest is not None and not changed_files and (not variants or variants == latest.variants)
                     and (image_digest, t_digest, tuple(pinned), _base_tag(base))
                     == (latest.image_digest, latest.task_digest, latest.parents, _base_tag(prev_base))):
                 st.remove()
                 return self._json(HTTPStatus.OK, {"ref": latest_ref, "n": latest.n, "unchanged": True})
+            if latest and latest.variants and not variants:
+                return self._json(HTTPStatus.CONFLICT, {"error": f"{ref_tag}: обновите оба варианта amd64 и arm64"})
             n = idx.peek_next(tag)
             version = revision_version(tag, n)
             ref = f"{name}:{version}"
@@ -2551,15 +2677,20 @@ class PoolServer:
                 self._assemble(st, name, tag, version, latest_ref, pinned, has_image=has_image)
                 if base:
                     self._set_meta_field(dest, "base", base)
-                idx.add(tag, {"image_digest": image_digest, "task_digest": t_digest,
+                if variants:
+                    arm_dest = self.arm64.dir(name, version)
+                    self._publish_layer(st.arm64.dir(name, tag), arm_dest, name, version, pinned)
+                    if base:
+                        self._set_meta_field(arm_dest, "base", base)
+                revision = idx.add(tag, {"image_digest": image_digest, "task_digest": t_digest, "variants": variants,
                               "parents": pinned, "by": user, "message": message})
             except (OSError, ValueError, KeyError, tarfile.TarError) as exc:
-                for d in (dest, att_dest, src_dest):
+                for d in (dest, att_dest, src_dest, self.arm64.dir(name, version)):
                     shutil.rmtree(d, ignore_errors=True)
                 return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"версия {ref} не создана: {exc}"})
-        intent = st.intent
+            # Catalog updates for this tag must retain the same order as its revision commits.
+            self._catalog_on_commit(name, tag, t_digest, revision.approval_digest, st.intent)
         st.remove()
-        self._catalog_on_commit(name, tag, t_digest, image_digest, intent)
         return self._json(HTTPStatus.CREATED, {"ref": ref, "n": n})
 
     def _commit_unmigrated(self, name: str, tag: str, st: Staging) -> Response:
@@ -2588,17 +2719,15 @@ class PoolServer:
             msg = f"{ref} уже существует"
             raise ValueError(msg)
         if has_image:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            staged_dir.rename(dest)
-            meta = json.loads((dest / "meta.json").read_text(encoding="utf-8"))
-            meta.update({"name": name, "version": version, "parents": pinned})
-            (dest / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+            self._publish_layer(staged_dir, dest, name, version, pinned)
             if not (dest / "task").is_dir() and latest_ref is not None:
                 prev_task = self.store.get(latest_ref).layer.parent / "task"
                 if prev_task.is_dir():
                     shutil.copytree(prev_task, dest / "task", symlinks=True)
         else:
             self.store.link_revision(latest_ref, name, version, parents=tuple(pinned))
+            if origin := self.store.get(latest_ref).origin:
+                self._set_meta_field(dest, "origin", origin)
             if (staged_dir / "task").is_dir():
                 shutil.rmtree(dest / "task", ignore_errors=True)
                 (staged_dir / "task").rename(dest / "task")
@@ -2626,7 +2755,24 @@ class PoolServer:
         self.catalog().add_task(ref_tag, t_digest, auto=self._auto_approved(name), image=image,
                                 block_name=(intent.get("block") or None) if intent.get("publish") else None)
 
-    def _route_closure(self, tail: str) -> Response:  # noqa: PLR0911
+    def _has_arm_variant(self, ref: str) -> bool:
+        """Only the shared revision index makes a staged or recovered variant public."""
+        if ref.startswith(_COPY):
+            return False
+        name, _, version = ref.partition(":")
+        tag, n, _ = parse_version(version)
+        revision = self.repo(name).get(tag, n) if n else None
+        if not revision or "arm64" not in revision.variants:
+            return False
+        try:
+            return self.arm64.get(ref).digest == revision.variants["arm64"]["image_digest"]
+        except (KeyError, ValueError):
+            return False
+
+    def _missing_arm64(self, ref: str) -> Response:
+        return self._json(HTTPStatus.NOT_FOUND, {"error": f"{ref}: на пуле нет варианта arm64"})
+
+    def _route_closure(self, tail: str, *, arm64: bool = False) -> Response:  # noqa: PLR0911, C901
         """
         Return the `from` chain of the revision this caller gets, ancestors first.
 
@@ -2641,6 +2787,9 @@ class PoolServer:
         served = self._view_revision(self._token_user(), name, version)
         if served is None:
             return self._not_found(ref)
+        store = self.arm64 if arm64 else self.store
+        if arm64 and not self._has_arm_variant(served):
+            return self._missing_arm64(ref)
         if served.startswith(_COPY):                  # the copy's own `from` chain, then the ref
             try:
                 refs = [r for p in ApprovedStore(Path(self.store.root) / "approved").parents(ref)
@@ -2649,19 +2798,26 @@ class PoolServer:
                 return self._not_found(str(exc.args[0]) if exc.args else ref)
             return self._json(HTTPStatus.OK, {"refs": [*dict.fromkeys(refs), ref]})
         try:
-            refs = closure_refs(served, self.store)
+            refs = closure_refs(served, store)
         except KeyError as exc:                 # one of its parents is missing
             missing = str(exc.args[0]) if exc.args else ref
-            return self._not_found(missing)
+            return self._missing_arm64(missing) if arm64 else self._not_found(missing)
         if request.args.get("revisions") == "1":
-            bases = {r: b for r in refs if (b := self._live_base(self.store.get(r).base))}
+            bases = {r: live for r in refs if (base := store.get(r).base)
+                     and (live := self._live_base(base) or (base if arm64 else None))}
             try:                                      # the pinned bases come first, with their chains
-                below = [x for b in dict.fromkeys(bases.values()) for x in closure_refs(b, self.store)]
-            except KeyError:
+                below = [x for b in dict.fromkeys(bases.values()) for x in closure_refs(b, store)]
+            except KeyError as exc:
+                if arm64:
+                    return self._missing_arm64(str(exc.args[0]))
                 below = []
             refs = list(dict.fromkeys([*below, *refs]))
-            return self._json(HTTPStatus.OK, {"refs": refs, "bases": bases, "parents": {
-                r: list(self.store.get(r).parents) for r in refs}})
+            images = {r: store.get(r) for r in refs}
+            names = {r: img.origin.partition(":")[0] for r, img in images.items() if img.origin}
+            result = {"refs": refs, "bases": bases, "parents": {r: list(img.parents) for r, img in images.items()}}
+            if names:                                 # hard-linked forks retain the source name inside the blob
+                result["blob_names"] = names
+            return self._json(HTTPStatus.OK, result)
         legacy = [_tag_ref(r) for r in refs[:-1]] + [ref]
         return self._json(HTTPStatus.OK, {"refs": list(dict.fromkeys(legacy))})
 

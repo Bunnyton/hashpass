@@ -108,6 +108,7 @@
 <section>
 <h2 class='side-h'>О {{ 'задании' if image.kind == 'task' else 'образе' }}</h2>
 {% if image.about[1] or image.about[0] %}<p>{{ image.about[1][0] if image.about[1] else image.about[0] }}</p>{% else %}<p class='sub small'>Описания нет.</p>{% endif %}
+<p class='small'><span class='sub'>Архитектуры</span> <span class='mono'>{{ shown.variants | sort | join(', ') | upper if shown and shown.variants else 'AMD64' }}</span></p>
 {% if repo_info and repo_info.tags | length > 1 %}<p class='small'>Теги: {% for t in repo_info.tags %}<a class='pill sm{% if t == tag %} on{% endif %}' href='/web/image/{{ (repo ~ ":" ~ t) | ref_url }}'>{{ t }}</a> {% endfor %}</p>{% endif %}
 </section>
 

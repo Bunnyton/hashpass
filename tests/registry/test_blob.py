@@ -103,6 +103,10 @@ def test_unpack_reads_legacy_plain_tar(tmp_path):
     dst = ImageStore(tmp_path / "dst")
     assert unpack_image_file(blob, dst) == "app:1"
     assert unpack_image(blob.read_bytes(), ImageStore(tmp_path / "dst2")) == "app:1"
+    arm = ImageStore(tmp_path / "arm", architecture="arm64")
+    with pytest.raises(ValueError, match=r"app:1.*amd64.*arm64"):
+        unpack_image_file(blob, arm)
+    assert arm.list() == []
 
 
 @pytest.mark.tier1
