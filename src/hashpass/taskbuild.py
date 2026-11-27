@@ -354,7 +354,11 @@ def build_task(recipe: Recipe, store: ImageStore, *,  # noqa: PLR0913
         # runs the solve + captures the FS. Avoids booting a machine per stage/pass (~6 boots a
         # build) -- much faster and it does not stress the host's machined. The student runtime
         # (run_task/run_image) still boots for a real, live system.
-        runner = NspawnRunner(workdir / f"derive{next(counter)}", base_dir=base)
+        index = next(counter)
+        # All derivations mount read-only lowers; each still gets a separate writable upper.
+        # The first runner snapshots the base once for the lifetime of this build.
+        runner = (NspawnRunner(workdir / "derive0", base_dir=base) if index == 0 else
+                  NspawnRunner(workdir / f"derive{index}", shared_lower=workdir / "derive0" / "lower"))
         runner.prepare(lowers)
         return runner
 

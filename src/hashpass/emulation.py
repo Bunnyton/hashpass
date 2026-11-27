@@ -15,6 +15,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from hashpass.architecture import current_arch, normalize_arch
+
 _BINFMT_DIR = Path("/proc/sys/fs/binfmt_misc")
 _BINFMT = _BINFMT_DIR / "qemu-x86_64"
 # Rosetta first: a Linux VM in UTM on a Mac (Ubuntu arm64, 2026-10-23) runs x86 through Apple's
@@ -201,7 +203,8 @@ _REPORT = "var/log/hp-emulated-report.txt"
 
 def emulated(machine: Callable[[], str] = platform.machine) -> bool:
     """Whether the x86_64 images run here through qemu (HASHPASS_FORCE_EMULATED=1: act as if)."""
-    return machine() not in _NATIVE or os.environ.get("HASHPASS_FORCE_EMULATED") == "1"
+    return ((current_arch() == "amd64" and normalize_arch(machine()) != "amd64")
+            or os.environ.get("HASHPASS_FORCE_EMULATED") == "1")
 
 
 _NO_MAN_SECCOMP = "MAN_DISABLE_SECCOMP=1"

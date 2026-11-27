@@ -19,8 +19,8 @@ read brief.md
 stage
   say "Скачай cmatrix .deb-файлом и установи из него"
   solve:
-    wget -q http://ftp.debian.org/debian/pool/main/c/cmatrix/cmatrix_2.0-3_amd64.deb
-    sudo apt-get install -y ./cmatrix_2.0-3_amd64.deb >/dev/null 2>&1
+    wget -q "https://deb.debian.org/debian/pool/main/c/cmatrix/cmatrix_2.0-3_$(dpkg --print-architecture).deb"
+    sudo apt-get install -y ./cmatrix_2.0-3_*.deb >/dev/null 2>&1
   check exec sh -c "dpkg-query -W -f='\${Status}' cmatrix 2>/dev/null | grep -q 'install ok installed'"
   neutral ls cat pwd
   on pass say "dpkg -L cmatrix перечислит все файлы, которые принёс пакет. Найди, где лежит сам бинарь."

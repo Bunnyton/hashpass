@@ -10,6 +10,8 @@ from docker-run:1
 # data: data/wiki.tar.gz — образ wiki с машины автора:
 #   cd data/wiki-src && docker build -t wiki . && docker save wiki:latest | gzip -9 > ../wiki.tar.gz
 copy data/wiki.tar.gz /usr/local/share/hp-docker/images/wiki.tar.gz
+copy data/wiki-src /var/tmp/wiki-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/wiki.tar.gz wiki:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/wiki-src && rm -rf /var/tmp/wiki-src
 
 hidden hp
 

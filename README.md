@@ -31,10 +31,9 @@ hashpass — платформа для интерактивных заданий
    ```bash
    curl -fsSL https://<адрес-пула>/install.sh | bash
    ```
-   Скрипт сам проверяет систему и ставит, чего не хватает (Python 3.13, git, systemd-nspawn;
-   Debian/Ubuntu, Arch, Fedora), на ARM — эмулятор x86 (qemu-user или Rosetta в UTM), затем
-   ставит `hashpass` и запоминает адрес пула. При первом запуске — регистрация (логин, ФИО,
-   группа) или вход.
+   Скрипт устанавливает Python 3.13, git, systemd-nspawn и `hashpass` на Debian/Ubuntu,
+   Arch или Fedora и запоминает адрес пула. Клиент выбирает образ Debian и задание для
+   архитектуры Linux-хоста. При первом запуске студент регистрируется или входит в аккаунт.
 2. `hashpass` без аргументов — полноэкранный TUI (Textual): слева блоки/задания, справа карточка,
    задания подтягиваются параллельно в фоне (состояние на каждом: ожидает / грузится / готово),
    запустить готовое можно, пока остальные ещё качаются. `Enter` — открыть, `q` — выход.
@@ -48,7 +47,8 @@ hashpass — платформа для интерактивных заданий
 ```bash
 make install                                  # ставит hashpass (editable)
 cd content/tasks/showcase
-hashpass build Taskfile                      # собрать задание (спросит логин один раз)
+hashpass build Taskfile                      # собрать задание для amd64 и arm64
+hashpass build --arch arm64 Taskfile         # повторить только сборку ARM64
 hashpass serve                               # поднять пул (реестр + веб-панель)
 hashpass push <логин>/showcase:1 --task 1 --title "Первое задание"   # опубликовать под №1
 ```
@@ -60,9 +60,13 @@ hashpass push <логин>/showcase:1 --task 1 --title "Первое задан�
 
 - Python 3.13.
 - `systemd-nspawn` (пакет `systemd-container`) + `overlayfs` — чтобы **запускать** задания.
-- Базовый rootfs Debian — файл `<home>/base/rootfs.tar`, готовится **один раз вручную** (например
-  `docker export debian:trixie-slim -o rootfs.tar` на любой машине, или debootstrap) и кладётся на
-  место. hashpass его сам не строит и docker в зависимостях не имеет.
+- `hashpass build base` собирает Debian trixie для AMD64 и ARM64. При первом запуске
+  сборщик скачивает недостающие файловые системы из официального образа Debian и проверяет
+  их контрольные суммы и архитектуру. Для сборки из собственного архива положите
+  `rootfs.tar` (AMD64) и `rootfs-arm64.tar` (ARM64) в `<home>/base/`.
+- При сборке для другой архитектуры HashPass использует статический qemu-user на машине автора.
+  Студенческий клиент скачивает вариант под процессор Linux-хоста и запускает его в
+  `systemd-nspawn`. Старые образы без метки архитектуры читаются как AMD64.
 - Scoped passwordless sudo на: `mount`, `umount`, `systemd-nspawn`, `rsync`, `tar`, `machinectl`.
 - Пул (`hashpass serve`) — Flask + Jinja2 (сервер werkzeug, threaded WSGI); за TLS/публичный
   адрес отвечает reverse-proxy оператора либо `--tls-cert/--tls-key` (или `--tls-self-signed`).

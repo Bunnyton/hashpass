@@ -11,6 +11,7 @@ from docker-multistage:1
 run rm -rf /home/student/recipes
 # data: образ registry:2 с машины автора: docker save registry:2 | gzip -9 > data/registry.tar.gz
 copy data/registry.tar.gz /usr/local/share/hp-docker/images/registry.tar.gz
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/registry.tar.gz registry:2 docker://docker.io/library/registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
 
 hidden hp
 

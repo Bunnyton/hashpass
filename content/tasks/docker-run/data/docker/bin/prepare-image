@@ -1,0 +1,33 @@
+#!/bin/sh
+# The checked-in docker-save archives are amd64. Use the matching upstream release
+# and the exercise's original Dockerfile to make the arm64 archive at image build time.
+set -eu
+archive=$1
+tag=$2
+source=$3
+context=${4:-}
+case $(dpkg --print-architecture) in
+    amd64) test -s "$archive"; exit ;;
+    arm64) ;;
+    *) echo "unsupported Docker fixture architecture" >&2; exit 1 ;;
+esac
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+build() {
+    buildah --storage-driver=vfs --root "$tmp/store" --runroot "$tmp/run" "$@"
+}
+base=$(build pull --arch arm64 "$source")
+if [ "$(build inspect --type image --format '{{.OCIv1.Architecture}}' "$base")" != arm64 ]; then
+    echo "Expected arm64 Docker base for $tag from $source" >&2
+    exit 1
+fi
+image=$base
+if [ -n "$context" ]; then
+    build bud --arch arm64 --isolation chroot --pull=never \
+        --from "$base" --format docker --iidfile "$tmp/id" "$context"
+    image=$(cat "$tmp/id")
+fi
+build push "$image" "docker-archive:$tmp/image.tar:$tag"
+gzip "$tmp/image.tar"
+mv "$tmp/image.tar.gz" "$archive"

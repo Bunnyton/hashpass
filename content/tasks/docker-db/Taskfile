@@ -13,6 +13,8 @@ run rm -rf /home/student/blog
 # data: образ redis с машины автора:
 #   cd data/redis-src && docker build -t redis . && docker save redis:latest | gzip -9 > ../redis.tar.gz
 copy data/redis.tar.gz /usr/local/share/hp-docker/images/redis.tar.gz
+copy data/redis-src /var/tmp/redis-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/redis.tar.gz redis:latest docker://docker.io/library/redis@sha256:6ba19c50b56777f5c11c58eff8ddb69d0d5f27ba131cffb63f180ccfd43c66af /var/tmp/redis-src && rm -rf /var/tmp/redis-src
 
 hidden hp
 

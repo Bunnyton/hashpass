@@ -26,8 +26,9 @@ class LocalRegistry:
     root: Path
     sudo: bool = False
 
-    def _backing(self) -> ImageStore:
-        return ImageStore(self.root)
+    def _backing(self, architecture: str) -> ImageStore:
+        root = Path(self.root) if architecture == "amd64" else Path(self.root) / ".variants" / architecture
+        return ImageStore(root, architecture=architecture)
 
     def push(self, store: ImageStore, ref: str, *, token: str | None = None) -> list[str]:
         """
@@ -38,10 +39,10 @@ class LocalRegistry:
         """
         _ = token
         return _transfer_closure(
-            closure_refs(ref, store), src=store, dest=self._backing(), sudo=self.sudo,
+            closure_refs(ref, store), src=store, dest=self._backing(store.architecture), sudo=self.sudo,
         )
 
     def pull(self, ref: str, store: ImageStore) -> list[str]:
         """Copy ref + its `from` closure from the registry into a local store (bottom-up)."""
-        src = self._backing()
+        src = self._backing(store.architecture)
         return _transfer_closure(closure_refs(ref, src), src=src, dest=store, sudo=self.sudo)

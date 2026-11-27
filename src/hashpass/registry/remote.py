@@ -24,6 +24,7 @@ from pathlib import Path
 from time import time
 from typing import BinaryIO
 
+from hashpass.architecture import SUPPORTED_ARCHES, current_arch
 from hashpass.imagestore.store import ImageStore, registry_key
 from hashpass.registry.blob import (
     inspect_image_blob,
@@ -112,6 +113,7 @@ class RemoteRegistry:
     # Read images AS this user: the pool gives a task's author/admin its latest push and everyone
     # else the approved version (moderation, 2026-10-14). Falls back to the cached token.
     token: str | None = None
+    architecture: str = field(default_factory=current_arch)
     _resolved_base: str | None = field(default=None, init=False, repr=False, compare=False)
     # Downloads run in parallel (pull_many); the local unpack+meta write is serialized.
     _unpack_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False,
@@ -119,11 +121,24 @@ class RemoteRegistry:
     # pinned parents of the revisions the last `/closure` named (a pool with revisions)
     _closure_parents: dict[str, tuple[str, ...]] = field(default_factory=dict, init=False,
                                                          repr=False, compare=False)
+    _closure_names: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
     _closure_bases: dict[str, str] = field(default_factory=dict, init=False, repr=False,
                                            compare=False)
+    _reused: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
     # what the last `push` did per ref: {"ref": "x:1_v3", "n": 3, "unchanged": bool}
     last_push: list[dict[str, object]] = field(default_factory=list, init=False, repr=False,
                                                compare=False)
+
+    def __post_init__(self) -> None:
+        """Allow only architectures with an explicit pool transport."""
+        if self.architecture not in SUPPORTED_ARCHES:
+            msg = f"unsupported image architecture: {self.architecture}"
+            raise ValueError(msg)
+
+    def _check_store(self, store: ImageStore) -> None:
+        if store.architecture != self.architecture:
+            msg = f"client requests {self.architecture}, store holds {store.architecture}"
+            raise ValueError(msg)
 
     @property
     def course(self) -> str | None:
@@ -161,6 +176,10 @@ class RemoteRegistry:
         """
         def _drain(resp) -> tuple[bytes, dict[str, str]]:
             headers = dict(resp.headers.items())
+            required = req.get_header("X-hashpass-require-architecture")
+            if required and resp.headers.get("X-Hashpass-Architecture") != required:
+                msg = f"{req.selector}: пул не подтвердил архитектуру arm64"
+                raise ValueError(msg)
             if sink is None:
                 return resp.read(), headers
             if on_bytes is None:
@@ -197,6 +216,11 @@ class RemoteRegistry:
         Auto-selects http/https; the first scheme that connects is cached for the rest of
         this client's life.
         """
+        if self.architecture == "arm64":
+            headers = {**(headers or {}), "X-Hashpass-Architecture": "arm64"}
+        if self.architecture == "arm64" and path.startswith(("/image/", "/task/", "/closure/")):
+            path = "/arch/arm64" + path
+            headers["X-Hashpass-Require-Architecture"] = "arm64"
         last: Exception | None = None
         for base in self._bases():
             if hasattr(data, "seek"):
@@ -400,7 +424,8 @@ class RemoteRegistry:
             is_revision = parse_version(req_version)[1] is not None
             # a revision's blob declares its repository and the tag it was pushed as (a `tag` or
             # a fork may name another one); anything else must declare exactly what was asked
-            if (info.name != req_name) if is_revision else (declared != requested):
+            expected_name = self._closure_names.get(requested, req_name)
+            if (info.name != expected_name) if is_revision else (declared != requested):
                 msg = f"pool served {declared} for {requested}"
                 raise ValueError(msg)
             with self._unpack_lock:                           # local unpack, serialized
@@ -424,6 +449,7 @@ class RemoteRegistry:
         A pool with revisions serves `x:1` as `x:1_v3`: it is stored under that name, and `x:1`
         becomes a local alias of it (like `docker pull` tags the image it fetched).
         """
+        self._check_store(store)
         closure = self._closure(normalize_ref(ref))
         # sequential and in closure order: each item is checked and fetched before the next
         got = [item for item in closure
@@ -447,6 +473,7 @@ class RemoteRegistry:
         `progress(ref, done, total)` reports each layer like `docker pull`: (ref, 0, None) for
         every layer queued, then bytes as they stream in.
         """
+        self._check_store(store)
         needed: list[str] = []
         seen: set[str] = set()
         closures: dict[str, list[str]] = {}
@@ -487,8 +514,8 @@ class RemoteRegistry:
         local = store.get(item).pool_digests.get(registry_key(self.base_url))
         return bool(local) and local == remote
 
-    def begin(self, name: str, tag: str, *, token: str | None = None, base: str | None = None,
-              propose: bool = False) -> str:
+    def begin(self, name: str, tag: str, *, token: str | None = None, base: str | None = None,  # noqa: PLR0913
+              propose: bool = False, paired: bool = False, blobs: dict[str, str] | None = None) -> str:
         """
         Open a staging area for one revision of `name:tag` (built on `base`); return its id.
 
@@ -496,9 +523,16 @@ class RemoteRegistry:
         (spec 2026-10-23 §3) -- `push_target` then says where the push really goes.
         """
         body: dict[str, object] = {"base": base} if base else {}
+        if blobs:
+            body["blobs"] = blobs
         if propose:
             body["propose"] = True
-        answer = self._post_json(f"/revisions/{name}/{tag}", body, token=self._auth_token(token))
+        prefix = "/multi" if paired else ""
+        answer = self._post_json(f"{prefix}/revisions/{name}/{tag}", body, token=self._auth_token(token))
+        if paired and answer.get("architectures") != list(SUPPORTED_ARCHES):
+            msg = f"{name}:{tag}: пул не подтвердил поддержку пары amd64 и arm64"
+            raise RuntimeError(msg)
+        self._reused = set(answer.get("reused", [])) if paired else set()
         self.push_target = str(answer.get("name") or name)
         return str(answer["staging"])
 
@@ -510,10 +544,11 @@ class RemoteRegistry:
             body["message"] = message
         return self._post_json(f"/revisions/{name}/{tag}/commit", body, token=self._auth_token(token))
 
-    def push(self, store: ImageStore, ref: str, *, token: str | None = None,  # noqa: PLR0913
+    def push(self, store: ImageStore, ref: str, *, token: str | None = None,  # noqa: PLR0912, PLR0913, C901
              force: bool = False, task_dir: Path | None = None, publish: bool = False,
              block: str | None = None, extras: Callable[[str], None] | None = None,
-             base: str | None = None, message: str = "", origin: str = "") -> list[str]:
+             base: str | None = None, message: str = "", origin: str = "",
+             variants: dict[str, ImageStore] | None = None) -> list[str]:
         """
         Push ref + its own `from` closure, bottom-up, each as one revision (spec 2026-10-21 §2.3).
 
@@ -523,8 +558,12 @@ class RemoteRegistry:
         revisions in the closure (`x:1_v2`, pulled) are not sent: the pool has them. Returns the
         new revisions; `last_push` says what each ref became (`unchanged` when nothing differed).
         `base` names the base image the refs were built on: the pool pins it like a parent.
-        A pool without revisions gets the old one-request-per-part push.
+        A paired push stages each architecture and its grader before the shared commit.
+        A pool without revisions accepts only the legacy AMD64 push.
         """
+        self._check_store(store)
+        clients = self._push_clients(store, variants, ref)
+        paired = len(clients) > 1
         auth = self._push_token(token)
         self.last_push = []
         made: list[str] = []
@@ -536,30 +575,62 @@ class RemoteRegistry:
             self.push_target = ""
             propose = bool(is_target and origin and origin != name)
             try:                       # a clone of someone's image goes back to it (or a proposal)
+                blobs = {source.architecture: source.get(item).pool_digests.get(registry_key(self.base_url), "")
+                         for _, source in clients} if paired and not force else None
                 sid = self.begin(origin if propose else name, version, token=auth, propose=propose,
-                                 base=base if base and normalize_ref(base) != item else None)
+                                 base=base if base and normalize_ref(base) != item else None,
+                                 paired=paired, blobs=blobs)
                 name = self.push_target or name
             except urllib.error.HTTPError as exc:
                 if exc.code not in (HTTPStatus.NOT_FOUND, HTTPStatus.METHOD_NOT_ALLOWED):
                     raise
+                if paired:
+                    msg = f"{item}: пул не поддерживает публикацию пары amd64 и arm64"
+                    raise RuntimeError(msg) from exc
                 return self._push_legacy(store, ref, auth, force=force, task_dir=task_dir,
                                          publish=publish, block=block, extras=extras)
-            digest = self._upload_image(store, item, name, version, auth, sid, force=force)
-            tdir = task_dir if is_target else store.get(item).layer.parent / "task"
-            if tdir is not None and tdir.is_dir():
-                self.push_task(tdir, name, version, publish=publish and is_target,
-                               block=block if is_target else None, token=auth, staging=sid)
+            uploaded = []
+            for client, source in clients:
+                if source.architecture not in self._reused:
+                    digest = client._upload_image(source, item, name, version, auth, sid, force=force or paired)  # noqa: SLF001
+                    if digest:
+                        uploaded.append((source, digest))
+                tdir = source.get(item).layer.parent / "task"
+                if is_target and client is self:
+                    tdir = task_dir or (tdir if paired else None)
+                if tdir is not None and tdir.is_dir():
+                    client.push_task(tdir, name, version, publish=publish and is_target and client is self,
+                                     block=block if is_target else None, token=auth, staging=sid)
             if is_target and extras is not None:
                 extras(sid)
             result = self.commit(name, version, sid, token=auth, message=message if is_target else "")
-            if digest:                    # remember what THIS pool now holds for this ref
-                store.set_pool_digest(item, digest, registry=self.base_url)
+            for source, digest in uploaded:
+                source.set_pool_digest(item, digest, registry=self.base_url)
             self.last_push.append({"ref": str(result.get("ref", item)), "n": result.get("n"),
                                    "unchanged": bool(result.get("unchanged"))}
                                   | ({"proposal": result["proposal"]} if result.get("proposal") else {}))
             if not result.get("unchanged"):
                 made.append(str(result.get("ref", item)))
         return made
+
+    def _push_clients(self, store: ImageStore, variants: dict[str, ImageStore] | None,
+                      ref: str) -> list[tuple["RemoteRegistry", ImageStore]]:
+        if self.architecture != "amd64" or (variants is not None and set(variants) != {"arm64"}):
+            msg = "для публикации ARM64 нужны сборки amd64 и arm64 одной ревизии"
+            raise ValueError(msg)
+        clients = [(self, store)]
+        if variants:
+            arm = variants["arm64"]
+            try:
+                arm_closure = closure_refs(ref, arm)
+            except KeyError as exc:
+                msg = f"{exc.args[0]}: нет локального варианта arm64 для публикации {ref}"
+                raise ValueError(msg) from exc
+            if arm.architecture != "arm64" or arm_closure != closure_refs(ref, store):
+                msg = f"{ref}: требуются образы arm64 и amd64 с одними родителями"
+                raise ValueError(msg)
+            clients.append((dataclasses.replace(self, architecture="arm64"), arm))
+        return clients
 
     def _upload_image(self, store: ImageStore, item: str, name: str, version: str,  # noqa: PLR0913, PLR0917
                       auth: str, sid: str, *, force: bool) -> str | None:
@@ -931,6 +1002,9 @@ class RemoteRegistry:
             err = _not_found_error(exc, ref)
             if err is None:
                 raise
+            if self.architecture == "arm64":
+                msg = f"{ref} (arm64): {err}"
+                raise RuntimeError(msg) from exc
             raise err from exc
 
     def _closure(self, ref: str) -> list[str]:
@@ -942,8 +1016,12 @@ class RemoteRegistry:
             err = _not_found_error(exc, ref)
             if err is None:
                 raise
+            if self.architecture == "arm64":
+                msg = f"{ref} (arm64): {err}"
+                raise RuntimeError(msg) from exc
             raise err from exc
         data = json.loads(body.decode("utf-8"))
+        self._closure_names.update(data.get("blob_names") or {})
         for item, parents in (data.get("parents") or {}).items():
             self._closure_parents[str(item)] = tuple(str(p) for p in parents)
         for item, base in (data.get("bases") or {}).items():

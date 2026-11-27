@@ -17,7 +17,8 @@ def add_author_commands(sub: argparse._SubParsersAction) -> None:  # noqa: PLR09
     sub.add_parser("work", help=argparse.SUPPRESS)                   # the list of everything (also `/` in hashpass)
     p_build = sub.add_parser("build", help="собрать из Taskfile: со stage — задание, без — образ; "
                                            "сразу можно запустить: hashpass run <имя>")
-    p_build.add_argument("taskfile", help="Taskfile или папка с ним")
+    p_build.add_argument("--arch", choices=cli.SUPPORTED_ARCHES, help="собрать одну архитектуру (по умолчанию обе)")
+    p_build.add_argument("taskfile", help="Taskfile, папка задания или base для Debian")
     p_build.add_argument("-t", "--tag", help="имя[:тег] (переопределяет строку image в Taskfile)")
     p_push = sub.add_parser("push", help="отправить новую версию образа/задания на пул "
                                          "(без прав на чужой образ — предложение владельцу)")
@@ -85,7 +86,7 @@ def dispatch_author(env: cli.Home, args: argparse.Namespace) -> int | None:  # n
         from hashpass.library import run_library  # noqa: PLC0415
         return run_library(env)
     if command == "build":
-        return cli.cmd_build(env, args.taskfile, args.tag)
+        return cli.build_targets(env, args.taskfile, args.tag, args.arch)
     if command == "push":
         if args.ref == "base":
             return cli.cmd_push_base(env, args.registry, force=args.force)

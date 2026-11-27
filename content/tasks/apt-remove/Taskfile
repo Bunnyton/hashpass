@@ -44,7 +44,7 @@ stage
 stage
   say "Подчисти библиотеки, которые ставились только ради удалённых пакетов"
   solve sudo apt-get autoremove -y
-  observe bool /usr/lib/x86_64-linux-gnu/libncurses.so.6
+  observe bool /usr/share/doc/libncurses6/copyright
   neutral ls cat pwd
   on pass say "Ставишь пакет — apt помечает его зависимости как «поставлены автоматически». Когда они больше никому не нужны, autoremove их убирает. А apt purge --autoremove делает всё одной командой."
   hint tries 5 say "Перечитай, что apt написал при удалении: он сам назвал лишние пакеты и команду, которая их уберёт."

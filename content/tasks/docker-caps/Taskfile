@@ -13,7 +13,11 @@ run rm -rf /home/student/recipes
 #   cd data/pinger-src && docker build -t pinger . && docker save pinger:latest | gzip -9 > ../pinger.tar.gz
 #   cd data/files-src && docker build -t files . && docker save files:latest | gzip -9 > ../files.tar.gz
 copy data/pinger.tar.gz /usr/local/share/hp-docker/images/pinger.tar.gz
+copy data/pinger-src /var/tmp/pinger-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/pinger.tar.gz pinger:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/pinger-src && rm -rf /var/tmp/pinger-src
 copy data/files.tar.gz /usr/local/share/hp-docker/images/files.tar.gz
+copy data/files-src /var/tmp/files-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/files.tar.gz files:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/files-src && rm -rf /var/tmp/files-src
 copy hp/caps /usr/local/lib/hp-caps/caps
 run chmod 755 /usr/local/lib/hp-caps /usr/local/lib/hp-caps/caps
 

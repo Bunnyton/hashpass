@@ -8,13 +8,14 @@ repository `owner/name` lives in `<root>/<owner>/<name>/repo.json`; writers hold
 """
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
 import tempfile
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REVISION_RE = re.compile(r"^(?P<tag>.+)_v(?P<n>[1-9][0-9]*)$")
@@ -72,18 +73,33 @@ class Revision:
     message: str = ""        # what changed (`push -m`, a proposal's comment) -- spec 2026-10-23 §3
     accepted_by: str = ""    # who accepted the proposal it came from (its `by` is who proposed)
 
+    variants: dict[str, dict] = field(default_factory=dict)
+
+    def grader_digest(self, architecture: str) -> str:
+        """Digest of this revision's grading artifacts for the student's platform."""
+        if architecture == "amd64":
+            return self.task_digest
+        return self.variants.get(architecture, {}).get("task_digest", "")
+
+    @property
+    def approval_digest(self) -> str:
+        """Identity of all published variants covered by the legacy catalog's approval."""
+        if self.variants:
+            return hashlib.sha256(json.dumps(self.variants, sort_keys=True).encode()).hexdigest()
+        return self.image_digest
+
     def as_dict(self) -> dict[str, object]:
         return {"n": self.n, "image_digest": self.image_digest, "task_digest": self.task_digest,
                 "parents": list(self.parents), "at": self.at, "by": self.by,
                 "merged_from": self.merged_from, "message": self.message,
-                "accepted_by": self.accepted_by}
+                "accepted_by": self.accepted_by} | ({"variants": self.variants} if self.variants else {})
 
 
 def _revision(raw: dict) -> Revision:
     return Revision(int(raw["n"]), str(raw.get("image_digest", "")), str(raw.get("task_digest", "")),
                     tuple(str(p) for p in raw.get("parents", [])), str(raw.get("at", "")),
                     str(raw.get("by", "")), str(raw.get("merged_from", "")),
-                    str(raw.get("message", "")), str(raw.get("accepted_by", "")))
+                    str(raw.get("message", "")), str(raw.get("accepted_by", "")), dict(raw.get("variants") or {}))
 
 
 class RepoIndex:

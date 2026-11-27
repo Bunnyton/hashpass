@@ -40,3 +40,10 @@ def test_base_runs_the_vim_and_carbonyl_setup_scripts():
     assert base.CARBONYL_URL.endswith("carbonyl.linux-amd64.zip")
     sha = re.search(r"^SHA256_amd64=(\w+)", (setup / "install-carbonyl.sh").read_text(), re.MULTILINE)
     assert sha and sha.group(1) == base.CARBONYL_SHA256
+    arm_sha = re.search(r"^SHA256_arm64=(\w+)", (setup / "install-carbonyl.sh").read_text(), re.MULTILINE)
+    assert arm_sha and arm_sha.group(1) == base._CARBONYL_DIGEST["arm64"]  # noqa: SLF001
+
+
+@pytest.mark.tier1
+def test_base_installs_the_python_interpreter_for_usr_bin_hash():
+    assert "python3-minimal" in _installed()

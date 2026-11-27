@@ -8,8 +8,8 @@
 даёт (`apps`, путь к команде — от корня снапа). Заглянуть внутрь без распаковки:
 
 ```sh
-unsquashfs -l firefox_1.0_amd64.snap                    # список файлов
-unsquashfs -cat firefox_1.0_amd64.snap meta/snap.yaml   # показать один файл
+unsquashfs -l firefox_1.0_*.snap                    # список файлов
+unsquashfs -cat firefox_1.0_*.snap meta/snap.yaml   # показать один файл
 ```
 
 Обычно снапы собирает `snapcraft`: он раскладывает файлы в каталог и в конце упаковывает его

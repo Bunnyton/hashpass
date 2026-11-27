@@ -2,7 +2,9 @@
 import argparse
 import base64
 import contextlib
+import fcntl
 import getpass
+import hashlib
 import io as _bytes_io
 import json
 import os
@@ -29,7 +31,7 @@ try:
     import readline
 except ImportError:                       # pragma: no cover - readline is optional
     readline = None
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -38,6 +40,7 @@ from pathlib import Path
 
 from hashpass import apparmor, machines
 from hashpass.account import current as account_current
+from hashpass.architecture import SUPPORTED_ARCHES, current_arch, native_arch, target_arch
 from hashpass.attempts import (
     AttemptUploader,
     flush_outbox,
@@ -46,8 +49,14 @@ from hashpass.attempts import (
     solution_text,
 )
 from hashpass.build import build, run_image
-from hashpass.emulation import emulator_description, failed_units, nspawn_emulation_args
+from hashpass.emulation import (
+    emulated,
+    emulator_description,
+    failed_units,
+    nspawn_emulation_args,
+)
 from hashpass.image.base import _base_version_current, build_base, runtime_stamp
+from hashpass.image.debian import prepare_debian_tar
 from hashpass.imagestore.store import ImageStore, did_you_mean, registry_key
 from hashpass.lab.build import stage_nodes
 from hashpass.lab.parse import labfile_of, load_labfile
@@ -72,7 +81,7 @@ from hashpass.registry.passwords import (
     validate_login,
     validate_password,
 )
-from hashpass.registry.refs import normalize_ref, split_ref
+from hashpass.registry.refs import closure_refs, normalize_ref, split_ref
 from hashpass.registry.remote import RemoteRegistry
 from hashpass.registry.revisions import check_tag, human_ref, parse_version
 from hashpass.registry.server import PoolServer, make_server
@@ -122,11 +131,11 @@ class Home:
 
     @property
     def images(self) -> Path:
-        return self.root / _IMAGES_DIRNAME
+        return self.root / (_IMAGES_DIRNAME if current_arch() == "amd64" else "images-arm64")
 
     @property
     def base_tar(self) -> Path:
-        return self.root / _BASE_DIRNAME / _BASE_TARNAME
+        return self.root / _BASE_DIRNAME / (_BASE_TARNAME if current_arch() == "amd64" else "rootfs-arm64.tar")
 
     @property
     def creds(self) -> Path:
@@ -134,7 +143,7 @@ class Home:
 
     @property
     def work(self) -> Path:
-        return self.root / _WORK_DIRNAME
+        return self.root / (_WORK_DIRNAME if current_arch() == "amd64" else "work-arm64")
 
     @property
     def registry(self) -> Path:
@@ -184,19 +193,12 @@ def _default_io() -> Io:
 
 
 def ensure_base_tar(dest: Path) -> Path:
-    """
-    Ensure the base rootfs tarball exists. It is provided out-of-band, not built by hashpass.
-
-    Preparing a Debian rootfs is a rare, one-time, manual step (e.g. `docker export
-    debian:trixie-slim -o rootfs.tar` on some machine, or debootstrap); hashpass itself has no
-    build-time dependency on docker. If the tarball is missing, explain how to supply it.
-    """
+    """Require a local Debian rootfs for a client without a usable base in its pool."""
     if dest.exists():
         return dest
-    msg = (f"базовый rootfs не найден: {dest}\n"
-           f"положите туда тарбол ФС Debian — готовится один раз вручную, например:\n"
-           f"  docker export {_BASE_IMAGE} -o {dest}\n"
-           f"(или debootstrap). hashpass его сам не строит.")
+    msg = (f"базовый rootfs не найден: {dest} (linux/{current_arch()})\n"
+           f"создайте контейнер: docker create --platform linux/{current_arch()} {_BASE_IMAGE}\n"
+           f"экспортируйте по выданному ID: docker export -o {dest} ID")
     raise RuntimeError(msg)
 
 
@@ -242,8 +244,8 @@ def _legacy_base_from_pool(store: ImageStore, pool: RemoteRegistry) -> Path | No
     return None
 
 
-def ensure_base_image(env: Home, store: ImageStore, *, pool: RemoteRegistry | None = None,
-                      io: Io | None = None, for_ref: str | None = None) -> Path:
+def ensure_base_image(env: Home, store: ImageStore, *, pool: RemoteRegistry | None = None,  # noqa: PLR0913
+                      io: Io | None = None, for_ref: str | None = None, author: bool = False) -> Path:
     """
     Ensure the base image exists locally; return its layer directory.
 
@@ -261,13 +263,16 @@ def ensure_base_image(env: Home, store: ImageStore, *, pool: RemoteRegistry | No
         layer = _base_from_pool(store, pool, ref, io or _default_io())
         if layer is not None:
             return layer
-    with contextlib.suppress(KeyError):
+    if store.exists(ref):
         layer = store.get(ref).layer
         if _base_layer_current(layer):
             return layer
         # else: a STALE stored base (e.g. built before the runtime filled /etc/hosts) -- rebuild it.
-    ensure_base_tar(env.base_tar)
-    built = build_base(env.work / "base-build", from_tar=env.base_tar)
+    if author and not env.base_tar.exists():
+        prepare_debian_tar(env.base_tar, current_arch())
+    else:
+        ensure_base_tar(env.base_tar)
+    built = build_base(env.work / "base-build", from_tar=env.base_tar, arch=current_arch())
     name, version = ref.split(":", 1)
     store.save(name, version, built, (), sudo=True)     # root-owned rootfs -> sudo rsync
     return store.get(ref).layer
@@ -395,9 +400,12 @@ def format_image_rows(rows: list[tuple[str, str]]) -> str:
 
 def cmd_images(env: Home) -> int:
     """List built images and tasks (name:version + kind)."""
-    store = ImageStore(env.images)
-    rows = [(ref, _kind(store, ref)) for ref in store.list()]
-    sys.stdout.write(format_image_rows(rows))
+    for arch in SUPPORTED_ARCHES:
+        with target_arch(arch):
+            store = ImageStore(env.images)
+            rows = [(ref, _kind(store, ref)) for ref in store.list()]
+            if rows or arch == native_arch():
+                sys.stdout.write(f"linux/{arch}\n{format_image_rows(rows)}")
     return 0
 
 
@@ -464,7 +472,70 @@ def _rebase_paths(recipe: Recipe, base: Path) -> Recipe:
     return replace(recipe, steps=steps, hidden=rel(recipe.hidden), readme=rel(recipe.readme))
 
 
-def cmd_build(env: Home, taskfile: str, tag: str | None = None, io: Io | None = None) -> int:
+def _build_ref(env: Home, taskfile: str, tag: str | None) -> str:
+    if taskfile == "base":
+        return base_ref()
+    path = Path(taskfile)
+    lab = labfile_of(path)
+    if lab:
+        path = lab
+        recipe = load_labfile(lab)[1]
+    else:
+        path = path / "Taskfile" if path.is_dir() else path
+        recipe = load_recipe(path)
+    name, version = resolve_ref(recipe, tag, path)
+    return f"{_namespace_name(name, _author_identity(env, _default_io()))}:{version}"
+
+
+def _pair_path(env: Home, ref: str) -> Path:
+    key = hashlib.sha256(normalize_ref(ref).encode()).hexdigest()
+    return env.root / "build-pairs" / key
+
+
+@contextlib.contextmanager
+def _pair_lock(env: Home, ref: str) -> Iterator[Path]:
+    path = _pair_path(env, ref)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield path
+
+
+def build_targets(env: Home, taskfile: str, tag: str | None, architecture: str | None) -> int:
+    """Commit a publishable local pair only after both builds succeed."""
+    ref = _build_ref(env, taskfile, tag)
+    with _pair_lock(env, ref) as pending:
+        pending.touch()
+        targets = (architecture,) if architecture else tuple(sorted(SUPPORTED_ARCHES, key=lambda a: a != native_arch()))
+        errors = []
+        for arch in targets:
+            with target_arch(arch):
+                sys.stdout.write(f"▸ linux/{arch}\n")
+                try:
+                    if taskfile == "base":
+                        ensure_base_image(env, ImageStore(env.images), author=True)
+                    elif cmd_build(env, taskfile, tag, auto_push=False):
+                        errors.append(arch)
+                except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as exc:
+                    if architecture:
+                        raise
+                    sys.stderr.write(f"linux/{arch}: {exc}\n")
+                    errors.append(arch)
+        if errors:
+            sys.stderr.write("Сборка не удалась: " + ", ".join(errors) + "\n")
+            return 1
+        if architecture is None:
+            pending.unlink()
+    if architecture is None and taskfile != "base" and _uses_local_service(env):
+        with target_arch("amd64"):
+            store = ImageStore(env.images)
+            if not task_dir(ref, store).exists():
+                _push_image(env, store, ref, _default_io())
+    return 0
+
+
+def cmd_build(env: Home, taskfile: str, tag: str | None = None, io: Io | None = None, *,
+              auto_push: bool = True) -> int:
     """Build an image or a task from a Taskfile, under the owner's namespace (login required)."""
     io = io or _default_io()
     taskfile_path = Path(taskfile)
@@ -482,7 +553,7 @@ def cmd_build(env: Home, taskfile: str, tag: str | None = None, io: Io | None = 
     parents = tuple(p if "/" in p else _namespace_name(p, user) for p in recipe.parents)
     recipe = replace(recipe, name=_namespace_name(name, user), version=version, parents=parents)
     store = ImageStore(env.images)
-    base = ensure_base_image(env, store)
+    base = ensure_base_image(env, store, author=True)
     ref = image_ref(recipe)
     task = is_task(recipe)
     sys.stdout.write(f"\x1b[1m▸ Собираю {ref}\x1b[0m\n")
@@ -507,7 +578,7 @@ def cmd_build(env: Home, taskfile: str, tag: str | None = None, io: Io | None = 
     origin = _origin_of(taskfile_path.resolve().parent)
     if origin and origin != split_ref(ref)[0]:             # a clone: push goes back to it
         store.set_meta_field(ref, "origin", origin)
-    if not _uses_local_service(env):
+    if not auto_push or not _uses_local_service(env):
         # A pool is configured: publishing is an explicit `hashpass push` (never automatic).
         io.write(f"\x1b[2m  сохранено на этой машине — запустить: hashpass run {ref}"
                  f" · на пул: hashpass push {ref}\x1b[0m\n")
@@ -549,7 +620,7 @@ def _build_lab(env: Home, labfile: Path, tag: str | None, io: Io) -> int:
     check_tag(version)
     user = _author_identity(env, io)
     store = ImageStore(env.images)
-    base = ensure_base_image(env, store)
+    base = ensure_base_image(env, store, author=True)
     work = env.work / "build" / f"run-{uuid.uuid4().hex[:8]}"
     work.mkdir(parents=True, exist_ok=True)
     short = name.rsplit("/", 1)[-1]
@@ -1215,6 +1286,10 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
     term, term_args = _console_term(Path(runner.rootfs), os.environ)
     argv = [*apparmor.nspawn_cmd(), "-b", "-q", "-M", machine, f"--setenv=TERM={term}", *term_args,
             *_sound_args(os.environ)]
+    if (Path(runner.rootfs) / "etc/systemd/system/hp-docker-host.service").is_file():
+        # Rootless Docker needs its own inotify quota for student (UID 1000).
+        # Include the 100000:65536 subordinate IDs allocated by the Docker recipe.
+        argv += ["--private-users=0:165536", "--private-users-ownership=off"]
     if user:
         argv.append(f"--setenv=HP_USER={user}")
     argv.append(f"--setenv=HP_SUDO={'on' if sudo else 'off'}")
@@ -1245,7 +1320,8 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
         if saved_tty is not None:
             with contextlib.suppress(termios.error, ValueError, OSError):
                 termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved_tty)
-        _say_failed_under_emulation(Path(runner.rootfs))
+        if emulated():
+            _say_failed_under_emulation(Path(runner.rootfs))
 
 
 _ARM_REPORT = Path.home() / "hashpass-arm-report.txt"
@@ -1597,7 +1673,10 @@ def _push_image(env: Home, store: ImageStore, ref: str, io: Io) -> None:
     url = _ensure_registry(env, io)
     cache = CredentialCache(env.creds)
     try:
-        copied = RemoteRegistry(url, cache=cache).push(store, ref)
+        with target_arch("arm64"):
+            arm = ImageStore(env.images).builds_only()
+        options = {"variants": {"arm64": arm}} if arm.exists(ref) else {}
+        copied = RemoteRegistry(url, cache=cache).push(store, ref, **options)
     except (urllib.error.URLError, ValueError, OSError) as exc:
         io.write(f"\x1b[33m⚠ не удалось отправить на сервис: {exc}\x1b[0m\n")
         return
@@ -1676,7 +1755,7 @@ def cmd_migrate_courses(env: Home, owner: str = "bunnyton", io: Io | None = None
     """
     from hashpass.registry.migrate import migrate_to_courses  # noqa: PLC0415  (rare, heavy)
     io = io or _default_io()
-    store = ImageStore(env.registry / "store")
+    store = ImageStore(env.registry / "store", architecture="amd64")
     users = UserStore(env.registry / "users.json")
     if users.role(owner) != "admin":
         msg = f"владелец курса по умолчанию должен быть администратором пула: {owner}"
@@ -1749,7 +1828,7 @@ def cmd_serve(env: Home, host: str | None = None, port: int | None = None, *,  #
     bind_host = host if host is not None else default_host
     bind_port = port if port is not None else default_port
     cert, key = _resolve_tls(env, certfile, keyfile, self_signed=self_signed)
-    store = ImageStore(env.registry / "store")
+    store = ImageStore(env.registry / "store", architecture="amd64")
     users = UserStore(env.registry / "users.json")
     config_path = env.registry / "config.json"
     server = make_server(store, users, _registry_secret(env), host=bind_host, port=bind_port,
@@ -2146,6 +2225,15 @@ def cmd_push(env: Home, ref: str, registry: str | None = None, *,  # noqa: PLR09
     contaminated server-side blob that HEAD would otherwise dedup-skip). `visibility` --
     "public" / "private"; None asks before the upload (a terminal or an injected `io`).
     """
+    if current_arch() != "amd64":
+        with target_arch("amd64"):
+            return cmd_push(env, ref, registry, force=force, io=io, message=message, visibility=visibility)
+    with _pair_lock(env, ref):
+        return _push_build(env, ref, registry, force=force, io=io, message=message, visibility=visibility)
+
+
+def _push_build(env: Home, ref: str, registry: str | None, *, force: bool, io: Io | None,  # noqa: C901, PLR0913
+                message: str, visibility: str | None) -> int:
     asking = visibility is None and (io is not None or sys.stdin.isatty())
     io = io or _default_io()
     pulled = ImageStore(env.images)
@@ -2157,15 +2245,22 @@ def cmd_push(env: Home, ref: str, registry: str | None = None, *,  # noqa: PLR09
         msg = (f"{ref} здесь — только скачанная с пула версия ({human_ref(pulled.alias_of(ref) or ref)}); "
                f"отправить можно свою сборку: hashpass build <Taskfile>")
         raise RuntimeError(msg)
+    for item in closure_refs(ref, store):
+        if _pair_path(env, item).exists():
+            msg = f"{item}: сборка для обеих архитектур ещё не завершена. Повторите hashpass build без --arch"
+            raise RuntimeError(msg)
     tdir = task_dir(ref, store)
     url = _ensure_registry_login(env, registry, io)
     client = RemoteRegistry(url, cache=CredentialCache(env.creds))
     name = split_ref(ref)[0]
     if asking:
         visibility = _ask_visibility(env, client, url, name, io)
+    with target_arch("arm64"):
+        arm_store = ImageStore(env.images).builds_only()
+    variants = {"variants": {"arm64": arm_store}} if arm_store.exists(ref) else {}
     _push_call(client.push, store, ref, force=force, task_dir=tdir if tdir.exists() else None,
                extras=lambda staging: _attach_taskfile(client, store, ref, io, staging),
-               base=_built_on_base(store, ref), message=message, origin=_push_origin(store, ref))
+               base=_built_on_base(store, ref), message=message, origin=_push_origin(store, ref), **variants)
     for done in client.last_push:
         if done.get("proposal"):
             to = done["proposal"]["to"]
@@ -2336,10 +2431,17 @@ def cmd_push_base(env: Home, registry: str | None = None, *, force: bool = False
     alone when the pool holds a generation pushed from elsewhere -- unless `force`.
     """
     io = io or _default_io()
+    if current_arch() != "amd64":
+        with target_arch("amd64"):
+            return cmd_push_base(env, registry, force=force, io=io)
     store = ImageStore(env.images)
-    ensure_base_image(env, store)                     # local build path (author machine)
+    ensure_base_image(env, store, author=True)        # local build path (author machine)
     ref = base_ref()
     url = _ensure_registry_login(env, registry, io)
+    with target_arch("arm64"):
+        arm_present = ImageStore(env.images).builds_only().exists(ref)
+    if arm_present:
+        return cmd_push(env, ref, url, force=force, io=io)
     if not force:
         remote = RemoteRegistry(url, cache=CredentialCache(env.creds)).image_digest(ref)
         local = store.get(ref).pool_digests.get(registry_key(url))   # what THIS pool got from us
@@ -2403,6 +2505,15 @@ def cmd_catalog_layout(env: Home, specs: list[str], registry: str | None = None,
     return 0
 
 
+def has_local_closure(env: Home, ref: str) -> bool:
+    """Check that every layer of a build dependency exists locally."""
+    store = ImageStore(env.images)
+    try:
+        return all(store.get(item).layer.is_dir() for item in closure_refs(ref, store))
+    except (KeyError, ValueError):
+        return False
+
+
 def cmd_pull(env: Home, ref: str, registry: str | None = None, io: Io | None = None) -> int:
     """Pull a ref and its `from` closure from a registry (anonymous); registry saved/optional."""
     io = io or _default_io()
@@ -2430,7 +2541,7 @@ def cmd_engine_run(env: Home, ref: str, registry: str | None = None, io: Io | No
         tdir = store.get(ref).layer.parent / "task"
         if not tdir.exists():
             with contextlib.suppress(urllib.error.HTTPError, RuntimeError):   # a plain image
-                client.pull_task(ref, tdir)
+                client.pull_task(store.alias_of(ref) or ref, tdir)
     url = _pool_url(env)
     user = load_pool(env).get("user") if url else None
     return cmd_run(env, ref, io, student_id=str(user or _DEFAULT_STUDENT),
@@ -2866,7 +2977,7 @@ def pull_new(env: Home, url: str, token: str, *, workers: int = 8) -> tuple[int,
         ref = str(entry["ref"])
         tdir = task_dir(ref, store)
         if not tdir.exists() or task_digest(tdir) != entry.get("digest"):
-            client.pull_task(ref, tdir, token=token)
+            client.pull_task(store.alias_of(ref) or ref, tdir, token=token)
             return ref
         return None
 
@@ -3211,7 +3322,7 @@ def _fetch_pool_task(client: RemoteRegistry, plain: RemoteRegistry, token: str, 
     client.pull_many([ref], store, workers=4, refresh=True)
     tdir = task_dir(ref, store)
     if not tdir.exists() or (server_digest and task_digest(tdir) != server_digest):
-        plain.pull_task(ref, tdir, token=token)
+        plain.pull_task(store.alias_of(ref) or ref, tdir, token=token)
 
 
 def _run_pool_task(env: Home, url: str, user: str, token: str, ref: str,  # noqa: PLR0913, PLR0917

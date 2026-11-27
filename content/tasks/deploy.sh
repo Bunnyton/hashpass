@@ -79,6 +79,7 @@ fi
 
 if [[ -z "$DRY" && -z "$LAYOUT_ONLY" ]]; then
     echo "── базовый образ (bunnyton/debian:trixie) ──"
+    hashpass build base
     hashpass push base
 fi
 

@@ -13,6 +13,8 @@ run rm -rf /home/student/shop
 #   cd data/billing-src && docker build -t billing . && docker save billing:latest | gzip -9 > ../billing.tar.gz
 #   (report.csv — python-ом с random.seed(11))
 copy data/billing.tar.gz /usr/local/share/hp-docker/images/billing.tar.gz
+copy data/billing-src /var/tmp/billing-src
+run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/billing.tar.gz billing:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/billing-src && rm -rf /var/tmp/billing-src
 # data: data/billing — руками
 copy data/billing /home/student/billing
 run chown -R student:student /home/student/billing
