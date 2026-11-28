@@ -235,3 +235,18 @@ def test_concurrent_pushes_keep_variants_together(registry, tmp_path):
         client.pull_many(list(published), dest)
         for ref, generation in published.items():
             assert (dest.get(ref).layer / "generation").read_text() == generation
+
+
+def test_owner_can_reserve_a_private_repository_before_upload(registry):
+    registry.users.add("author", "pw-correct", role="author")
+    client = RemoteRegistry(registry.base_url)
+    token = client.login("author", "pw-correct")
+    name = "author/private-base"
+    with pytest.raises(urllib.error.HTTPError) as missing:
+        client.repo_settings(name, token=token, visibility="private")
+    assert missing.value.code == HTTPStatus.NOT_FOUND
+    result = client.repo_settings(name, token=token, visibility="private", create=True)
+    assert result["visibility"] == "private"
+    assert result["tags"] == {}
+    with pytest.raises(urllib.error.HTTPError):
+        client.repo_settings("other/private-base", token=token, visibility="private", create=True)
