@@ -2162,15 +2162,27 @@ class PoolServer:
 
     def _repo_settings(self, name: str) -> Response:
         """PUT name {visibility?, hide_sources?}: the owner's repository settings (spec §2.5, §2.6)."""
+        try:
+            self.store.validate_ref(name, "x")
+        except ValueError as exc:
+            return self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         user, err = self._authorize_write(name, "x")
         if err is not None:
             return err
         if self._repo_level(user, name) < OWNER:                  # spec 2026-10-23 §2: the owner only
             return self._empty(HTTPStatus.FORBIDDEN)
-        if not self.repo(name).exists:
-            return self._not_found(name)
+        return self._update_repo_settings(name)
+
+    def _update_repo_settings(self, name: str) -> Response:
         data = request.get_json(silent=True) or {}
         visibility = data.get("visibility")
+        if data.get("create") is True and visibility == "private":
+            with self.repo(name).locked() as idx:
+                if not idx.exists:
+                    idx.set_meta(visibility="private")
+                return self._json(HTTPStatus.OK, idx.as_dict())
+        if not self.repo(name).exists:
+            return self._not_found(name)
         if visibility == "private":
             blockers = [c.ref for c in self.course_api.courses.all() if c.visibility == "public"
                         and any(t["repo"] == name for _b, t in c.tasks())]
