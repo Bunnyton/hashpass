@@ -3,6 +3,7 @@ import contextlib
 import gzip
 import io
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -97,15 +98,16 @@ def _check_parents(parents: object) -> tuple[str, ...]:
 
 def _layer_has_unreadable(layer: Path) -> bool:
     """Return True if any file under `layer` is unreadable by the current user (root-owned 0640, …)."""
+    def raise_error(exc: OSError) -> None:
+        raise exc
+
     try:
-        for p in Path(layer).rglob("*"):
-            if p.is_file() and not p.is_symlink():
-                try:
-                    with p.open("rb"):
-                        pass
-                except (PermissionError, OSError):
+        for directory, _, files in os.walk(layer, onerror=raise_error):
+            for name in files:
+                path = Path(directory) / name
+                if not path.is_symlink() and path.is_file() and not os.access(path, os.R_OK):
                     return True
-    except (PermissionError, OSError):
+    except OSError:
         return True
     return False
 
