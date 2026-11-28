@@ -85,6 +85,7 @@ from hashpass.registry.refs import closure_refs, normalize_ref, split_ref
 from hashpass.registry.remote import RemoteRegistry
 from hashpass.registry.revisions import check_tag, human_ref, parse_version
 from hashpass.registry.server import PoolServer, make_server
+from hashpass.registry.sources import MAX_SOURCE_ARCHIVE
 from hashpass.registry.token import token_user
 from hashpass.registry.wiki_store import WikiConflict
 from hashpass.registry.wiki_store import pack as wiki_pack
@@ -2073,7 +2074,6 @@ def _push_call(fn: Callable[..., object], *args: object, **kwargs: object) -> ob
 
 
 _SOURCE_NAME = "source.tar.gz"          # the whole task dir, attached on push (authors/admins read it)
-_SOURCE_MAX = 8 * 1024 * 1024           # the pool's per-attachment cap
 _WIKI_ASIDE = ".hashpass-wiki-pool"     # the pool's copy of pages both sides changed (clone)
 _NOT_SOURCES = ("wiki.md", "wiki", ".hashpass.json", _WIKI_ASIDE)   # wiki aside; local markers stay home
 
@@ -2123,9 +2123,9 @@ def _attach_source(client: RemoteRegistry, ref: str, task_dir: Path, io: Io, sta
     name, version = _pushed_as(client, ref)
     try:
         blob = pack_task_source(task_dir)
-        if len(blob) > _SOURCE_MAX:
+        if len(blob) > MAX_SOURCE_ARCHIVE:
             io.write(f"\x1b[33m⚠ исходники задания не приложены: архив {len(blob) // 1024} КиБ "
-                     f"больше {_SOURCE_MAX // 1024 // 1024} МиБ\x1b[0m\n")
+                     f"больше {MAX_SOURCE_ARCHIVE // 1024 // 1024} МиБ\x1b[0m\n")
             return
         try:
             client.push_source(name, version, blob, staging=staging)   # kept as files on the pool

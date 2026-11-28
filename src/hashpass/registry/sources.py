@@ -16,6 +16,7 @@ from pathlib import Path
 
 from hashpass.registry.attachments import ref_dir, ref_lock
 
+MAX_SOURCE_ARCHIVE = 32 * 1024 * 1024  # compressed Taskfile, data/ and grading files
 MAX_UNPACKED = 64 * 1024 * 1024   # a task's sources, unpacked: plenty for data/, never a disk bomb
 
 
