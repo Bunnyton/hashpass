@@ -1,6 +1,7 @@
 import gzip
 import io
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -402,3 +403,16 @@ def test_packing_the_same_image_twice_gives_the_same_bytes(tmp_path):
     time.sleep(1.1)
     second = pack_image_to_file(store.get("a:1"), tmp_path / "2.tar.gz").read_bytes()
     assert first == second
+
+
+@pytest.mark.tier1
+def test_packing_detects_an_unreadable_directory(tmp_path):
+    folder = tmp_path / "private"
+    folder.mkdir()
+    folder.chmod(0)
+    try:
+        if os.access(folder, os.R_OK):
+            pytest.skip("requires an unprivileged process")
+        assert blobmod._layer_has_unreadable(tmp_path)  # noqa: SLF001
+    finally:
+        folder.chmod(0o700)
