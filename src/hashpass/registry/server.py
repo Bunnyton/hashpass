@@ -66,7 +66,7 @@ from hashpass.registry.revisions import (
     revision_version,
 )
 from hashpass.registry.search_web import SearchWeb
-from hashpass.registry.sources import SourceStore
+from hashpass.registry.sources import MAX_SOURCE_ARCHIVE, SourceStore
 from hashpass.registry.staging import Staging, new_staging, sweep_stale
 from hashpass.registry.token import issue_token, verify_token
 from hashpass.registry.web import (
@@ -2897,8 +2897,8 @@ class PoolServer:
             target, put_ref = self._ref_target(user, name, version, "sources")
             if target is None:
                 return self._empty(HTTPStatus.NOT_FOUND)
-            body = request.get_data(cache=False, as_text=False)
-            if not body or len(body) > _MAX_ATTACH:
+            body = request.stream.read(MAX_SOURCE_ARCHIVE + 1)
+            if not body or len(body) > MAX_SOURCE_ARCHIVE:
                 return self._empty(HTTPStatus.BAD_REQUEST)
             try:
                 target.put_archive(put_ref, body)

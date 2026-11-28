@@ -1,5 +1,6 @@
 """Tier1: a task's sources live on the pool as files; the archive is built on request."""
 import io
+import random
 import tarfile
 import urllib.error
 from http import HTTPStatus
@@ -125,6 +126,24 @@ def test_source_routes_store_files_and_serve_the_archive(registry, tmp_path):
     with pytest.raises(urllib.error.HTTPError) as exc:
         alice.source_file("bob/lab:1", "../../../etc/passwd")
     assert exc.value.code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.tier2
+def test_push_and_download_source_archive_over_eight_mib(registry, tmp_path):
+    from hashpass.registry.creds import CredentialCache  # noqa: PLC0415
+    from hashpass.registry.remote import RemoteRegistry  # noqa: PLC0415
+
+    source = _task(tmp_path)
+    fixture = random.Random(1).randbytes(9 * 1024 * 1024)  # incompressible bundled Docker image
+    (source / "data/image.tar.gz").write_bytes(fixture)
+    registry.store.save("bob/lab", "1", source / "hp", ())
+    registry.users.add("bob", "pw-correct", role="author")
+    client = RemoteRegistry(registry.base_url, cache=CredentialCache(tmp_path / "creds.json"))
+    client.login("bob", "pw-correct")
+    cli._attach_source(client, "bob/lab:1", source, cli._default_io())  # noqa: SLF001
+    out = tmp_path / "clone"
+    cli.unpack_task_source(client.source_archive("bob/lab:1"), out)
+    assert (out / "data/image.tar.gz").read_bytes() == fixture
 
 
 @pytest.mark.tier2
