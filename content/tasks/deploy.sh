@@ -83,10 +83,10 @@ if [[ -z "$DRY" && -z "$LAYOUT_ONLY" ]]; then
     hashpass push base
 fi
 
-# Цепочка CI/CD начинается с зафиксированной версии чужого образа.
+# Обе архитектуры лабораторной 4istBorw/devsecops-lab4:1_v2 для блока CI/CD.
 if [[ -z "$LAYOUT_ONLY" ]]; then
     for arch in amd64 arm64; do
-        hashpass pull --if-missing --arch "$arch" 4istBorw/devsecops-lab4:1_v2
+        hashpass pull --if-missing --arch "$arch" bunnyton/devsecops-lab4-base:upstream-2_v1
     done
 fi
 

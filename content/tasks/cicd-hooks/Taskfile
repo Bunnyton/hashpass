@@ -1,5 +1,6 @@
 image cicd-hooks:1
-from 4istBorw/devsecops-lab4:1_v2
+# Две архитектуры среды из 4istBorw/devsecops-lab4:1_v2, закреплённые одной ревизией.
+from bunnyton/devsecops-lab4-base:upstream-2_v1
 
 # В образе лабораторной уже есть инструменты и исходники. Историю начинает студент.
 run cd /home/student/lab4 && rm -rf .git && mv ci/pipeline.sh /usr/local/share/lab4-pipeline.sh && rm /srv/lab4-remote.git/hooks/pre-receive /srv/lab4-remote.git/hooks/post-receive
