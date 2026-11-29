@@ -46,6 +46,7 @@ _PROGRESS_CHUNK = 1 << 16    # finer reads when a download reports progress (smo
 
 # Download progress: (ref, bytes so far, total bytes or None while unknown).
 Progress = Callable[[str, int, int | None], None]
+BeforeAlias = Callable[[dict[str, str]], None]
 
 # The pool is reached directly (loopback in tests), so this client must NOT route through an
 # ambient HTTP(S)_PROXY -- a sandbox/corp proxy would intercept 127.0.0.1 and answer 500. An empty
@@ -103,6 +104,10 @@ def use_course(url: str, course: str | None) -> None:
         _COURSES.pop(key, None)
 
 
+class PoolUnavailableError(RuntimeError):
+    """No transport connected to the configured pool."""
+
+
 @dataclass
 class RemoteRegistry:
     """HTTP pool client: anonymous pull, token-gated push/register/submit. Never point at 185.x."""
@@ -114,6 +119,8 @@ class RemoteRegistry:
     # else the approved version (moderation, 2026-10-14). Falls back to the cached token.
     token: str | None = None
     architecture: str = field(default_factory=current_arch)
+    # A saved attempt keeps its original course even if the student switches in the TUI.
+    course_override: str | None = None  # empty string explicitly selects the legacy catalog
     _resolved_base: str | None = field(default=None, init=False, repr=False, compare=False)
     # Downloads run in parallel (pull_many); the local unpack+meta write is serialized.
     _unpack_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False,
@@ -143,6 +150,8 @@ class RemoteRegistry:
     @property
     def course(self) -> str | None:
         """The course this client reads tasks and gets credit through (None: no courses / old pool)."""
+        if self.course_override is not None:
+            return self.course_override or None
         return _COURSES.get(registry_key(self.base_url))
 
     def _cq(self, sep: str = "?") -> str:
@@ -242,7 +251,7 @@ class RemoteRegistry:
             return out
         msg = (f"не удалось подключиться к пулу {self.base_url}: {last}. "
                "Проверьте адрес и что пул запущен.")
-        raise RuntimeError(msg) from last
+        raise PoolUnavailableError(msg) from last
 
     def _send(self, method: str, path: str, *, data: bytes | None = None,
               headers: dict[str, str] | None = None) -> bytes:
@@ -257,6 +266,8 @@ class RemoteRegistry:
     def _auth_token(self, token: str | None) -> str:
         if token is not None:
             return token
+        if self.token is not None:
+            return self.token
         if self.cache is not None:
             cached = self.cache.cached_token(self.base_url, now=time())
             if cached is not None:
@@ -431,11 +442,12 @@ class RemoteRegistry:
             with self._unpack_lock:                           # local unpack, serialized
                 if not refresh and store.exists(item):
                     return False
+                pinned = store.exists(item) and store.get(item).explicit_pull
                 unpack_image_file(path, store, sudo=(True if self.sudo else None),
                                   as_ref=requested if is_revision else None,
                                   parents=self._closure_parents.get(requested))
-                if requested in self._closure_bases:      # the base it was built on (pinned)
-                    store.set_meta_field(requested, "base", self._closure_bases[requested])
+                if pinned:
+                    store.set_meta_field(item, "explicit_pull", value=True)
                 if digest:
                     store.set_pool_digest(item, digest, registry=self.base_url)
             return True
@@ -449,55 +461,68 @@ class RemoteRegistry:
         A pool with revisions serves `x:1` as `x:1_v3`: it is stored under that name, and `x:1`
         becomes a local alias of it (like `docker pull` tags the image it fetched).
         """
-        self._check_store(store)
-        closure = self._closure(normalize_ref(ref))
-        # sequential and in closure order: each item is checked and fetched before the next
-        got = [item for item in closure
-               if self._wants(item, store, refresh=refresh)
-               and self._pull_one(item, store, refresh=True)]
-        self._alias(store, ref, closure)
-        return got
+        return self.pull_many([ref], store, workers=1, refresh=refresh)
 
-    @staticmethod
-    def _alias(store: ImageStore, ref: str, closure: list[str]) -> None:
-        """Point the requested tag at the revision the pool served for it."""
-        asked = normalize_ref(ref)
-        if closure and closure[-1] != asked and store.exists(closure[-1]):
-            store.set_alias(asked, closure[-1])
+    def _include_default(self, closures: dict[str, list[str]], default: str, store: ImageStore) -> None:
+        """Resolve a missing default base, or reuse the live default already in a task's closure."""
+        if default in closures:
+            return
+        bases = {self._closure_bases.get(chain[-1]) for chain in closures.values() if chain}
+        if None in bases:
+            if self.has_image(default):
+                closures[default] = self._closure(normalize_ref(default))
+        elif store.alias_of(default):
+            # Older clients pulled the default tag with every task. Advance that floating
+            # alias only when this closure actually supplies the same base repository and tag.
+            for base in bases:
+                if base:
+                    name, version = split_ref(base)
+                    tag, n, _ = parse_version(version)
+                    if n is not None and (name, tag) == split_ref(default):
+                        closures[default] = [base]
+                        break
 
-    def pull_many(self, refs: list[str], store: ImageStore, *, workers: int = 8,
-                  refresh: bool = False, progress: Progress | None = None) -> list[str]:
+    def pull_many(self, refs: list[str], store: ImageStore, *, workers: int = 8,  # noqa: PLR0913
+                  refresh: bool = False, progress: Progress | None = None,
+                  fallback_base: str | None = None, before_alias: BeforeAlias | None = None,
+                  pin: bool = True) -> list[str]:
         """
-        Pull several refs + closures concurrently; `refresh` also re-pulls digest-stale ones.
+        Pull the effective closures in parallel and publish the requested tags after success.
 
-        `progress(ref, done, total)` reports each layer like `docker pull`: (ref, 0, None) for
-        every layer queued, then bytes as they stream in.
+        A task without a declared base can request the default via `fallback_base`.
+        `before_alias` can install graders by exact revision while old tags still work.
+        Explicitly requested numbered revisions are kept unless this is an internal pull.
         """
         self._check_store(store)
-        needed: list[str] = []
-        seen: set[str] = set()
-        closures: dict[str, list[str]] = {}
-        for ref in refs:
-            closures[ref] = self._closure(normalize_ref(ref))
-            for item in closures[ref]:
-                if item not in seen:
-                    seen.add(item)
-                    needed.append(item)
-        to_fetch = [item for item in needed if self._wants(item, store, refresh=refresh)]
-        if not to_fetch:
-            for ref, closure in closures.items():
-                self._alias(store, ref, closure)
-            return []
-        if progress is not None:
-            for item in to_fetch:
-                progress(item, 0, None)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            stored = list(pool.map(
-                lambda item: self._pull_one(item, store, refresh=refresh, progress=progress),
-                to_fetch))
-        for ref, closure in closures.items():
-            self._alias(store, ref, closure)
-        return [item for item, ok in zip(to_fetch, stored, strict=True) if ok]
+        with store.pull_lock():
+            closures = {ref: self._closure(normalize_ref(ref)) for ref in refs}
+            if fallback_base:
+                self._include_default(closures, fallback_base, store)
+
+            needed = list(dict.fromkeys(item for closure in closures.values() for item in closure))
+            to_fetch = [item for item in needed if self._wants(item, store, refresh=refresh)]
+            if progress is not None:
+                for item in to_fetch:
+                    progress(item, 0, None)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                stored = list(pool.map(
+                    lambda item: self._pull_one(item, store, refresh=refresh, progress=progress),
+                    to_fetch))
+
+            targets = {ref: c[-1] for ref, c in closures.items() if c}
+            if before_alias:
+                before_alias({ref: targets[ref] for ref in refs})
+            for item in needed:
+                base = self._closure_bases.get(item)
+                if base and store.get(item).base != base:
+                    store.set_meta_field(item, "base", base)
+            for ref, target in targets.items():
+                asked = normalize_ref(ref)
+                if asked != target:
+                    store.set_alias(asked, target)
+                elif pin and parse_version(split_ref(asked)[1])[1] is not None:
+                    store.set_meta_field(asked, "explicit_pull", value=True)
+            return [item for item, ok in zip(to_fetch, stored, strict=True) if ok]
 
     def _already_there(self, store: ImageStore, item: str) -> bool:
         """
@@ -983,9 +1008,10 @@ class RemoteRegistry:
         clash = [p for p in (headers.get("X-Wiki-Conflict") or "").split(",") if p]
         return int(headers.get("X-Wiki-Version") or 0), body, clash
 
-    def pull_task(self, ref: str, dest_task_dir: Path, *, token: str | None = None) -> None:
+    def pull_task(self, ref: str, dest_task_dir: Path, *, token: str | None = None,
+                  expected_digest: str = "") -> None:
         """Pull a task's artifacts into dest_task_dir (requires a login token)."""
-        unpack_task(self._get_task(ref, token=self._auth_token(token)), dest_task_dir)
+        unpack_task(self._get_task(ref, token=self._auth_token(token)), dest_task_dir, expected_digest=expected_digest)
 
     def _put_task(self, name: str, version: str, query: str,
                   blob: bytes, token: str) -> None:
@@ -1021,6 +1047,10 @@ class RemoteRegistry:
                 raise RuntimeError(msg) from exc
             raise err from exc
         data = json.loads(body.decode("utf-8"))
+        for item in data["refs"]:
+            self._closure_bases.pop(item, None)
+            self._closure_parents.pop(item, None)
+            self._closure_names.pop(item, None)
         self._closure_names.update(data.get("blob_names") or {})
         for item, parents in (data.get("parents") or {}).items():
             self._closure_parents[str(item)] = tuple(str(p) for p in parents)

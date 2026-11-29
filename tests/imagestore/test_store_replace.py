@@ -1,4 +1,5 @@
 """Tier1: replacing a stored layer never fails on files the user cannot delete."""
+import multiprocessing
 import os
 import subprocess
 from pathlib import Path
@@ -52,3 +53,67 @@ def test_a_new_layer_replaces_one_with_undeletable_files(tmp_path: Path, monkeyp
         assert not list(layer.parent.glob("layer.old-*"))
     finally:
         _open_all(tmp_path)
+
+
+@pytest.mark.tier1
+def test_prune_keeps_revisions_used_by_aliases_courses_and_physical_builds(tmp_path):
+    store = ImageStore(tmp_path / "store")
+    layer = _layer(tmp_path, "sample")
+    for n in range(1, 8):
+        ref = f"app:1_v{n}"
+        store.save("app", f"1_v{n}", layer, ())
+        if ref != "app:1_v5":
+            store.set_pool_digest(ref, f"digest{n}", registry="https://pool")
+    store.set_alias("app:1", "app:1_v7")
+    store.set_alias("app:workshop", "app:1_v1")
+    store.save("local", "1", layer, ("app:1_v2",))
+    store.set_meta_field("local:1", "base", "app:1_v3")
+    store.set_alias("local:1", "app:1_v7")   # the hidden local build still needs its parents
+    store.prune_revisions(["app:1"], retained_refs={"app:1_v4"})
+    assert store.list() == ["app:1_v1", "app:1_v2", "app:1_v3", "app:1_v4", "app:1_v5",
+                            "app:1_v7", "local:1"]
+
+
+@pytest.mark.tier1
+def test_course_rollback_collects_the_superseded_newer_revision(tmp_path):
+    store = ImageStore(tmp_path / "store")
+    layer = _layer(tmp_path, "sample")
+    for version in ("one_v2", "one_v3"):
+        store.save("lab", version, layer, ())
+        store.set_pool_digest(f"lab:{version}", version, registry="https://pool")
+    store.set_alias("lab:one", "lab:one_v2")
+    store.prune_revisions(["lab:one"])
+    assert store.list() == ["lab:one_v2"]
+
+
+def _collect_from_second_process(root: Path) -> None:
+    store = ImageStore(root)
+    with store.running():    # other containers can start while the first one is open
+        pass
+    store.prune_revisions(["lab:one"])
+
+
+@pytest.mark.tier1
+def test_active_run_keeps_lower_layers_until_it_exits(tmp_path):
+    store = ImageStore(tmp_path / "store")
+    layer = _layer(tmp_path, "sample")
+    for version in ("one_v1", "one_v2"):
+        store.save("lab", version, layer, ())
+        store.set_pool_digest(f"lab:{version}", version, registry="https://pool")
+    store.set_alias("lab:one", "lab:one_v1")
+    with store.running():
+        active_layer = store.get("lab:one").layer
+        store.set_alias("lab:one", "lab:one_v2")
+        collector = multiprocessing.get_context("spawn").Process(
+            target=_collect_from_second_process, args=(store.root,))
+        collector.start()
+        try:
+            collector.join(timeout=5)
+            assert collector.exitcode == 0, "a run and a cleanup attempt must both return"
+        finally:
+            if collector.is_alive():
+                collector.kill()
+                collector.join()
+        assert (active_layer / "home/student/f.txt").read_text(encoding="utf-8") == "sample"
+    store.prune_revisions(["lab:one"])
+    assert store.list() == ["lab:one_v2"]

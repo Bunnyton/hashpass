@@ -6,7 +6,7 @@ from hashpass import cli
 
 class _FakePool:
     def __init__(self, url: str, **_kw: object) -> None:
-        self.url = url
+        self.base_url = url
 
     def progress(self, *, token: str = "") -> dict[str, object]:  # noqa: ARG002
         return {}                              # nothing credited yet

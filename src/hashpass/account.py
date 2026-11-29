@@ -37,11 +37,12 @@ def _reason(exc: urllib.error.HTTPError) -> str:
     return _http_error_reason(exc)
 
 
-def current(env: Home) -> tuple[str, str, str]:
+def current(env: Home, *, cached_course: bool = False) -> tuple[str, str, str]:
     """Return (pool url, user, token) from the saved pool and a live cached token; '' if none."""
-    from hashpass.cli import _pool_token, _pool_url  # noqa: PLC0415
+    from hashpass.cli import _pool_token, _pool_url, _student_token  # noqa: PLC0415
     url = _pool_url(env) or ""
-    token = (_pool_token(env, url) or "") if url else ""
+    lookup = _student_token if cached_course else _pool_token
+    token = (lookup(env, url) or "") if url else ""
     user = (token_user(token) or "") if token else ""
     return url, user, token if user else ""
 

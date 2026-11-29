@@ -15,6 +15,7 @@ from pathlib import Path
 
 from hashpass.architecture import SUPPORTED_ARCHES
 from hashpass.imagestore.store import ImageStore, StoredImage
+from hashpass.taskdigest import task_digest
 
 
 @dataclass(frozen=True)
@@ -332,7 +333,7 @@ def pack_task(task_dir: Path) -> bytes:
     return buf.getvalue()
 
 
-def unpack_task(blob: bytes, dest_task_dir: Path) -> None:
+def unpack_task(blob: bytes, dest_task_dir: Path, *, expected_digest: str = "") -> None:
     """
     Replace dest_task_dir with the task blob's files (mirrors `pack_task`).
 
@@ -349,9 +350,15 @@ def unpack_task(blob: bytes, dest_task_dir: Path) -> None:
         tmp.mkdir()
         with tarfile.open(fileobj=io.BytesIO(blob), mode="r") as tar:
             tar.extractall(tmp, filter="data")
+        if expected_digest and task_digest(tmp) != expected_digest:
+            msg = "содержимое проверки не совпадает с версией в каталоге"
+            raise ValueError(msg)
         if dest.exists():
             dest.rename(old)
         tmp.rename(dest)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-        shutil.rmtree(old, ignore_errors=True)
+        if old.exists() and not dest.exists():
+            old.rename(dest)
+        else:
+            shutil.rmtree(old, ignore_errors=True)

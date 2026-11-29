@@ -4,8 +4,10 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from importlib import metadata
 
 __version__ = "0.3.4"  # informational; updates follow the commit on `main`, not this number
@@ -91,6 +93,30 @@ def _pip_install(commit: str) -> bool:
     return False
 
 
+def _updates_disabled(argv: list[str]) -> bool:
+    return bool(os.environ.get(_ENV_NO_UPDATE) or os.environ.get(_ENV_UPDATED) or "--no-update" in argv)
+
+
+@contextmanager
+def student_session_update(module: str, argv: list[str]) -> Iterator[None]:
+    """Check GitHub in the background and install a discovered update after the console closes."""
+    current = None if _updates_disabled(argv) else installed_commit()
+    if not current:
+        yield
+        return
+    latest = None
+
+    def check() -> None:
+        nonlocal latest
+        latest = remote_commit()
+
+    worker = threading.Thread(target=check, daemon=True)
+    worker.start()
+    yield
+    if not worker.is_alive() and latest:
+        check_and_update(module, argv, fetch=lambda: latest, reexec=False)
+
+
 def check_and_update(module: str, argv: list[str], *,  # noqa: PLR0913
                      fetch: Callable[[], str | None] = remote_commit,
                      installed: Callable[[], str | None] = installed_commit,
@@ -102,7 +128,7 @@ def check_and_update(module: str, argv: list[str], *,  # noqa: PLR0913
     Best-effort: offline, a non-git install, or a failed pip leaves the current copy running.
     Disabled by `--no-update` or HASHPASS_NO_UPDATE. Returns True when an update was installed.
     """
-    if os.environ.get(_ENV_NO_UPDATE) or os.environ.get(_ENV_UPDATED) or "--no-update" in argv:
+    if _updates_disabled(argv):
         return False
     current = installed()
     if current is None:

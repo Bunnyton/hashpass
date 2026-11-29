@@ -36,16 +36,17 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
 from http import HTTPStatus
+from http.client import IncompleteRead
 from pathlib import Path
 
-from hashpass import apparmor, machines
+from hashpass import apparmor, course_cache, machines
 from hashpass.account import current as account_current
 from hashpass.architecture import SUPPORTED_ARCHES, current_arch, native_arch, target_arch
 from hashpass.attempts import (
     AttemptUploader,
-    flush_outbox,
     load_solution,
     save_solution,
+    send_pending,
     solution_text,
 )
 from hashpass.build import build, run_image
@@ -82,7 +83,7 @@ from hashpass.registry.passwords import (
     validate_password,
 )
 from hashpass.registry.refs import closure_refs, normalize_ref, split_ref
-from hashpass.registry.remote import RemoteRegistry
+from hashpass.registry.remote import PoolUnavailableError, RemoteRegistry
 from hashpass.registry.revisions import check_tag, human_ref, parse_version
 from hashpass.registry.server import PoolServer, make_server
 from hashpass.registry.sources import MAX_SOURCE_ARCHIVE
@@ -94,7 +95,7 @@ from hashpass.taskbuild import build_task
 from hashpass.taskdigest import task_digest
 from hashpass.taskrun import run_task, task_goal
 from hashpass.taskstore import task_dir
-from hashpass.version import check_and_update, watch_for_updates
+from hashpass.version import check_and_update, student_session_update, watch_for_updates
 
 _ENV_HOME = "HASHPASS_HOME"
 _HOME_DIRNAME = ".hashpass"
@@ -279,6 +280,17 @@ def ensure_base_image(env: Home, store: ImageStore, *, pool: RemoteRegistry | No
     return store.get(ref).layer
 
 
+def _offline_base(env: Home, store: ImageStore, ref: str) -> Path | None:
+    """Return the installed base only when the complete task closure is on disk."""
+    if not has_local_closure(env, ref):
+        return None
+    base = store.get(ref).base
+    if base and not has_local_closure(env, base):
+        return None
+    layer = _pinned_base(store, ref) if base else _local_base_layer(store)
+    return layer if layer is not None and layer.is_dir() and _base_intact(layer) else None
+
+
 def _pinned_base(store: ImageStore, ref: str | None) -> Path | None:
     """Return the layer of the base revision `ref` was pinned to on the pool, if stored here."""
     if not ref or not store.exists(ref):
@@ -308,8 +320,9 @@ def _newest_base(store: ImageStore, pool: RemoteRegistry, ref: str, io: Io) -> P
             return None
         if not store.exists(served) or (digest and store.get(served).pool_digest != digest):
             io.write(f"\x1b[2mобновляю базу: {base} → {served}\x1b[0m\n")
-            pool.pull_many([served], store, refresh=True)
+            pool.pull_many([served], store, refresh=True, pin=False)
         store.set_meta_field(ref, "base", served)
+        course_cache.prune_completed(store, [ref])
         return store.get(served).layer
     except (RuntimeError, ValueError, OSError, KeyError, urllib.error.URLError):
         return None
@@ -1359,15 +1372,18 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
               student_id: str = _DEFAULT_STUDENT,
               on_complete: Callable[[bool, list[dict[str, object]]], None] | None = None,
               pool: RemoteRegistry | None = None,
-              history: list[dict[str, object]] | None = None) -> int:
+              history: list[dict[str, object]] | None = None, offline: bool = False) -> int:
     """Boot the task console; grade live, then report pass + command history via on_complete."""
     # Unique workdir per run: a fresh overlay each session (no stale files -> no false
     # auto-pass) and no clash with a machine leaked by a previous run on a reused path.
     workdir = env.work / "run" / uuid.uuid4().hex
     router = _Router(io.write)                         # narrative + announces start on host stdout
     task_io = Io(read=io.read, write=router.write, clock=io.clock)
-    session = run_task(ref, store, workdir,
-                       base=ensure_base_image(env, store, pool=pool, io=io, for_ref=ref),
+    base = _offline_base(env, store, ref) if offline else ensure_base_image(env, store, pool=pool, io=io, for_ref=ref)
+    if base is None:
+        msg = f"{ref}: база недоступна офлайн"
+        raise RuntimeError(msg)
+    session = run_task(ref, store, workdir, base=base,
                        student_id=student_id, nonce=uuid.uuid4().hex,
                        sink=router.write, sleep=time.sleep)
     stop = threading.Event()
@@ -1498,19 +1514,20 @@ def cmd_run(env: Home, ref: str, io: Io | None = None, *,  # noqa: PLR0913
             student_id: str = _DEFAULT_STUDENT,
             on_complete: Callable[[bool, list[dict[str, object]]], None] | None = None,
             pool: RemoteRegistry | None = None,
-            history: list[dict[str, object]] | None = None) -> int:
+            history: list[dict[str, object]] | None = None, offline: bool = False) -> int:
     """Run a task (interactive student session) or a bare image (interactive shell)."""
     io = io or _default_io()
     store = ImageStore(env.images)
-    try:
-        stored = store.get(ref)
-    except KeyError:
-        io.write(f"{_no_such_image(store, ref)}\n")
-        return 1
-    if (stored.layer.parent / "task").exists():
-        return _run_task(env, ref, store, io, student_id=student_id, on_complete=on_complete,
-                         pool=pool, history=history)
-    return _run_image(env, ref, store, io)
+    with store.running():
+        try:
+            stored = store.get(ref)
+        except KeyError:
+            io.write(f"{_no_such_image(store, ref)}\n")
+            return 1
+        if (stored.layer.parent / "task").exists():
+            return _run_task(env, ref, store, io, student_id=student_id, on_complete=on_complete,
+                             pool=pool, history=history, **({"offline": True} if offline else {}))
+        return _run_image(env, ref, store, io)
 
 
 def _no_such_image(store: ImageStore, ref: str) -> str:
@@ -1804,11 +1821,12 @@ def cmd_run_any(env: Home, arg: str, registry: str | None = None, io: Io | None 
 def _in_current_course(env: Home, ref: str) -> bool:
     """Whether `ref` is a task of the current course (no prompt: an unknown pool/login -> False)."""
     url = _pool_url(env)
-    token = _pool_token(env, url) if url else None
+    token = _student_token(env, url) if url else None
     if not url or not token:
         return False
     try:
-        rows = RemoteRegistry(url).catalog(token=token)
+        rows, _online = course_cache.CourseCatalog(env.root, url, token_user(token) or "").fetch(
+            RemoteRegistry(url), token, ImageStore(env.images))
     except (urllib.error.URLError, RuntimeError, ValueError, OSError):
         return False
     wanted = normalize_ref(ref) if ":" in ref else ref
@@ -2520,8 +2538,21 @@ def cmd_pull(env: Home, ref: str, registry: str | None = None, io: Io | None = N
     url = _prompt_registry(env, registry, io)
     store = ImageStore(env.images)
     # with the cached token: an author pulls own latest push, not the approved copy (review 2026-10-14)
-    copied = RemoteRegistry(url, cache=CredentialCache(env.creds)).pull(ref, store)
-    sys.stdout.write(f"подтянуто {ref} (слоёв: {len(copied)})\n")
+    client = RemoteRegistry(url, token=_pool_token(env, url))
+    entry = None
+    if client.course and client.token:
+        catalog = course_cache.CourseCatalog(env.root, url, token_user(client.token) or "")
+        rows, online = catalog.fetch(client, client.token, store)
+        entry = next((row for row in rows if row["ref"] == normalize_ref(ref) and runnable(row)), None)
+        if not online:
+            msg = "Для загрузки образа нужна связь с пулом"
+            raise RuntimeError(msg)
+    if entry:
+        layers, _tasks = _pull_course_entries(client, store, [entry], workers=4)
+    else:
+        layers = len(client.pull(ref, store))
+        course_cache.prune_completed(store, [ref])
+    sys.stdout.write(f"подтянуто {ref} (слоёв: {layers})\n")
     return 0
 
 
@@ -2536,10 +2567,10 @@ def cmd_engine_run(env: Home, ref: str, registry: str | None = None, io: Io | No
     store = ImageStore(env.images)
     if not store.exists(ref):
         url = _prompt_registry(env, registry, io)
-        client = RemoteRegistry(url, cache=CredentialCache(env.creds))
+        client = RemoteRegistry(url, token=_pool_token(env, url))
         client.pull(ref, store)
         tdir = store.get(ref).layer.parent / "task"
-        if not tdir.exists():
+        if client.token and not tdir.exists():
             with contextlib.suppress(urllib.error.HTTPError, RuntimeError):   # a plain image
                 client.pull_task(store.alias_of(ref) or ref, tdir)
     url = _pool_url(env)
@@ -2756,6 +2787,20 @@ def _pool_token(env: Home, url: str) -> str | None:
     return None
 
 
+def _student_token(env: Home, url: str) -> str | None:
+    """Return a live token or the last login for a course cached on this machine."""
+    if token := _pool_token(env, url):
+        return token
+    saved = load_pool(env)
+    user = saved.get("user")
+    if not user or registry_key(saved.get("url", "")) != registry_key(url):
+        return None
+    if not course_cache.CourseCatalog(env.root, url, user).path.is_file():
+        return None
+    cache = CredentialCache(env.creds)
+    return next((t for k in _url_variants(url) if (t := cache.last_token(k)) and token_user(t) == user), None)
+
+
 def cmd_config_pool(env: Home, url: str | None = None, io: Io | None = None) -> int:
     """
     Show or set the saved pool address (`hashpass config pool [URL]`).
@@ -2930,7 +2975,7 @@ def _require_pool_identity(env: Home, io: Io) -> tuple[str, str]:
     if that login fails, offers registration in place (optional comment, password confirmed).
     """
     url = _pool_url(env)
-    if url and (token := _pool_token(env, url)) and (user := token_user(token)):
+    if url and (token := _student_token(env, url)) and (user := token_user(token)):
         # Token signs OK locally -- but if we're online, confirm the account still exists
         # on the pool.  An admin may have deleted the student; keeping the old token would
         # let them stare at an empty catalog and never realise why.
@@ -2970,33 +3015,45 @@ def pull_new(env: Home, url: str, token: str, *, workers: int = 8) -> tuple[int,
     """Pull catalog images (parallel) + changed task bundles; return (layers, tasks) fetched."""
     store = ImageStore(env.images)
     client = RemoteRegistry(url, token=token)   # an author reads own latest push, others approved
-    entries = [e for e in client.catalog(token=token) if runnable(e)]  # skip locked
-    layers = client.pull_many([str(e["ref"]) for e in entries], store, workers=workers, refresh=True)
+    catalog = course_cache.CourseCatalog(env.root, url, token_user(token) or "")
+    rows, online = catalog.fetch(client, token, store)
+    if not online:
+        msg = "Пул недоступен. Загруженные задания можно открыть командой hashpass run."
+        raise RuntimeError(msg)
+    replay_pending(env, url, token_user(token) or "", token)
+    return _pull_course_entries(client, store, [e for e in rows if runnable(e)], workers=workers)
 
-    def _task(entry: dict[str, object]) -> str | None:
-        ref = str(entry["ref"])
-        tdir = task_dir(ref, store)
-        if not tdir.exists() or task_digest(tdir) != entry.get("digest"):
-            client.pull_task(store.alias_of(ref) or ref, tdir, token=token)
-            return ref
-        return None
 
-    tasks: list[str] = []
-    if entries:
+def _pull_course_entries(client: RemoteRegistry, store: ImageStore, entries: list[dict], *, workers: int) -> tuple[int, int]:
+    refs = [str(e["ref"]) for e in entries]
+    changed = 0
+
+    def install_graders(targets: dict[str, str]) -> None:
+        def install(entry: dict) -> bool:
+            return _pull_grader(client, targets[entry["ref"]], store, entry)
+        nonlocal changed
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            tasks = [ref for ref in pool.map(_task, entries) if ref]
-    return len(layers), len(tasks)
+            changed = sum(pool.map(install, entries))
+
+    layers = client.pull_many(refs, store, workers=workers, refresh=True, fallback_base=base_ref(),
+                              before_alias=install_graders)
+    if any(not store.get(ref).base for ref in refs):
+        refs.append(base_ref())
+    course_cache.prune_completed(store, refs)
+    return len(layers), changed
 
 
 def _resolve_pool_ref(client: RemoteRegistry, token: str, arg: str) -> str:
     """Resolve a catalog number to its ref; pass a non-numeric arg through unchanged."""
-    if arg.isdigit():
-        entry = next((e for e in client.catalog(token=token) if e["number"] == int(arg)), None)
-        if entry is None:
-            msg = f"нет задания №{arg} в пуле"
-            raise RuntimeError(msg)
-        return str(entry["ref"])
-    return arg
+    return _numbered_ref(client.catalog(token=token), arg) if arg.isdigit() else arg
+
+
+def _numbered_ref(rows: list[dict], arg: str) -> str:
+    entry = next((e for e in rows if e["number"] == int(arg)), None)
+    if entry is None:
+        msg = f"нет задания №{arg} в пуле"
+        raise RuntimeError(msg)
+    return str(entry["ref"])
 
 
 NO_SOLUTION = "Решение не сохранено (зачтено до появления этой функции)"
@@ -3018,8 +3075,11 @@ def find_solution(env: Home, url: str, token: str, ref: str) -> dict[str, object
 def cmd_solution(env: Home, arg: str, io: Io | None = None) -> int:
     """Print a solved task's solution: every command and its output."""
     io = io or _default_io()
-    url, _user, token = account_current(env)
-    ref = _resolve_pool_ref(RemoteRegistry(url), token, arg) if arg.isdigit() and token else arg
+    url, _user, token = account_current(env, cached_course=True)
+    ref = arg
+    if arg.isdigit() and token:
+        rows, _online = course_cache.CourseCatalog(env.root, url, _user).fetch(RemoteRegistry(url), token, ImageStore(env.images))
+        ref = _numbered_ref(rows, arg)
     record = find_solution(env, url, token, ref)
     if record is None:
         io.write(f"{NO_SOLUTION}: {ref}\n")
@@ -3042,7 +3102,12 @@ def cmd_course_search(env: Home, query: str = "", io: Io | None = None) -> int:
         raise RuntimeError(msg)
     token = _pool_token(env, url) or ""
     client = RemoteRegistry(url, cache=CredentialCache(env.creds))
-    courses = client.courses(query, token=token) or []
+    try:
+        courses = client.courses(query, token=token) or []
+    except (OSError, PoolUnavailableError, IncompleteRead) as exc:
+        if not course_cache.unavailable(exc):
+            raise
+        courses = []
     try:
         repos = client.repos("", token=token or None)
     except (urllib.error.URLError, RuntimeError, ValueError, OSError):
@@ -3100,9 +3165,27 @@ def cmd_pool_pull(env: Home, io: Io | None = None) -> int:
     return 0
 
 
-def _outbox_dir(env: Home) -> Path:
-    """Console sessions not yet sent to the pool (offline), sent with the next one."""
-    return env.root / "outbox"
+def _outbox_dir(env: Home, url: str, user: str) -> Path:
+    """Partition offline submissions by authenticated account and pool."""
+    scope = json.dumps([registry_key(url), user]).encode()
+    return env.root / "outbox" / hashlib.sha256(scope).hexdigest()
+
+
+def replay_pending(env: Home, url: str, user: str, token: str) -> int:
+    """Deliver this account's queued sessions to the courses and architectures they came from."""
+    if not (url and user and token) or token_user(token) not in (None, user):
+        return 0
+    sent = 0
+    root = _outbox_dir(env, url, user)
+    for path in sorted(root.glob("*/course-*/*.json"), key=lambda p: p.name):
+        arch = path.parent.parent.name
+        if arch not in SUPPORTED_ARCHES:
+            continue
+        course = urllib.parse.unquote(path.parent.name.removeprefix("course-"))
+        client = RemoteRegistry(url, architecture=arch, course_override=course)
+        verdict = send_pending(client, path, token)
+        sent += bool(verdict and verdict.get("status") == "passed")
+    return sent
 
 
 def _solved_path(env: Home) -> Path:
@@ -3136,9 +3219,11 @@ def pool_status(env: Home, url: str, token: str, user: str) -> list[dict[str, ob
     `local` = solved on this machine (self-check); `server` = the pool's verdict ('passed'/'failed'/None).
     """
     client = RemoteRegistry(url)
-    entries = client.catalog(token=token)
+    entries, online = course_cache.CourseCatalog(env.root, url, user).fetch(client, token, ImageStore(env.images))
+    if online:
+        replay_pending(env, url, user, token)
     try:
-        mine = client.progress(token=token).get(user, {})
+        mine = client.progress(token=token).get(user, {}) if online else {}
     except (urllib.error.URLError, RuntimeError):
         mine = {}   # offline: still show what was solved locally
     solved = load_solved(env)
@@ -3185,25 +3270,8 @@ def _render_pool_menu(rows: list[dict[str, object]], user: str) -> str:
 
 
 def _resync(env: Home, url: str, user: str, token: str, io: Io) -> None:
-    """Self-check: re-submit tasks solved locally but not yet credited on the server."""
-    client = RemoteRegistry(url)
-    flush_outbox(client, _outbox_dir(env), token)   # sessions recorded offline go first
-    mine = client.progress(token=token).get(user, {})
-    store = ImageStore(env.images)
-    sent = 0
-    for ref in load_solved(env):
-        if isinstance(mine.get(ref), dict) and mine[ref].get("status") == "passed":
-            continue
-        tdir = task_dir(ref, store)
-        if not tdir.exists():
-            continue
-        try:
-            sol = load_solution(env.root, ref) or {}
-            result = client.submit(ref, task_digest(tdir), passed=True, token=token,
-                                   session_id=str(sol.get("session_id") or "") or None)
-        except (urllib.error.URLError, RuntimeError, ValueError):
-            continue
-        sent += result.get("status") == "passed"
+    """Retry the original grades and sessions still awaiting acknowledgement."""
+    sent = replay_pending(env, url, user, token)
     io.write(f"\x1b[36mсамопроверка: зачтено {sent}\x1b[0m\n")
 
 
@@ -3244,12 +3312,12 @@ def cmd_pool_home(env: Home, io: Io | None = None) -> int:  # noqa: C901  (TTY b
             if tty:
                 # Signed out (or the account is gone) -> the TUI's own login form, not a prompt
                 # here (spec 2026-10-16).
-                url, user, token = account_current(env)
+                url, user, token = account_current(env, cached_course=True)
                 return run_tui(env, url, user, token)
             io.write("\x1b[33m⚠ stdin/stdout не терминал — TUI требует TTY. "
                      "Текстовое меню ниже.\x1b[0m\n")
     url, user = _require_pool_identity(env, io)
-    token = _pool_token(env, url) or ""
+    token = _student_token(env, url) or ""
     # No blocking pull at startup — a task's image is fetched on demand by cmd_pool_run.
     while True:
         rows = pool_status(env, url, token, user)
@@ -3291,9 +3359,8 @@ def cmd_pool_run(env: Home, arg: str, io: Io | None = None, *, update: bool = Tr
     """
     io = io or _default_io()
     url, user = _require_pool_identity(env, io)
-    token = _pool_token(env, url) or ""
-    ref = _resolve_pool_ref(RemoteRegistry(url), token, arg)
-    rc, _solved = _run_pool_task(env, url, user, token, ref, io, update=update)
+    token = _student_token(env, url) or ""
+    rc, _solved = _run_pool_task(env, url, user, token, arg, io, update=update)
     return rc
 
 
@@ -3306,87 +3373,136 @@ def _credited_on_pool(client: RemoteRegistry, token: str, user: str, ref: str) -
     return isinstance(rec, dict) and rec.get("status") == "passed"
 
 
-def _fetch_pool_task(client: RemoteRegistry, plain: RemoteRegistry, token: str, ref: str,  # noqa: PLR0913, PLR0917
-                     store: ImageStore, server_digest: str, *, update: bool) -> None:
-    """
-    Get a pool task onto this machine before a run.
+def _pull_grader(client: RemoteRegistry, ref: str, store: ImageStore, entry: dict) -> bool:
+    """Install the grader matching the catalog before switching the local tag."""
+    if entry.get("n") and ref != course_cache.revision(entry):
+        msg = f"{ref}: версия задания на пуле изменилась, обновите каталог"
+        raise ValueError(msg)
+    digest = entry.get("digest") or ""
+    dest = task_dir(ref, store)
+    if dest.is_dir() and (not digest or task_digest(dest) == digest):
+        return False
+    client.pull_task(ref, dest, expected_digest=digest)
+    return True
 
-    Missing -> download it. A copy already here and `update` off (the student said «нет» to
-    «скачать новую версию?») -> run that copy: a credit for an older version still counts. With
-    `update`: refresh the image if the pool re-published it, and the task bundle when its digest
-    no longer matches the pool's -- else a re-published task is graded against the stale grader
-    and rejected as "digest-mismatch" («перестало принимать»).
-    """
-    if not update and store.exists(ref) and task_dir(ref, store).exists():
+
+def _fetch_pool_task(client: RemoteRegistry, ref: str, store: ImageStore, entry: dict) -> str:
+    """Return the exact revision installed by this pull, even if another client moves the tag."""
+    installed = ref
+
+    def install(targets: dict[str, str]) -> None:
+        nonlocal installed
+        installed = targets[ref]
+        _pull_grader(client, installed, store, entry)
+
+    client.pull_many([ref], store, workers=4, refresh=True, before_alias=install)
+    return installed
+
+
+def _report_submission(io: Io, result: dict | None, *, preview: bool) -> None:
+    """Report a deferred or rejected submission; the console already announced the pass."""
+    if result is None:
+        io.write("\x1b[33mрезультат сохранён (нет связи с пулом); "
+                 "отправится при подключении\x1b[0m\n")
         return
-    client.pull_many([ref], store, workers=4, refresh=True)
-    tdir = task_dir(ref, store)
-    if not tdir.exists() or (server_digest and task_digest(tdir) != server_digest):
-        plain.pull_task(store.alias_of(ref) or ref, tdir, token=token)
+    if result.get("status") == "unavailable" and preview:
+        io.write("\x1b[2mзадание скрыто от проходящих курс — прогон автора не засчитывается\x1b[0m\n")
+        return
+    if result.get("status") != "passed":             # success is silent: «РЕШЕНО» was shown
+        io.write(f"\x1b[33mне зачтено: {result.get('reason', result.get('status'))}"
+                 "\x1b[0m\n")
+
+
+def _prepare_course_run(env: Home, client: RemoteRegistry, store: ImageStore, entry: dict, io: Io, *,  # noqa: PLR0913
+                        online: bool, update: bool) -> tuple[str | None, bool]:
+    ref = entry["ref"]
+    if online:
+        if not update and (local := course_cache.local_revision(store, entry)):
+            return local, True
+        try:
+            installed = _fetch_pool_task(client, ref, store, entry)
+        except (OSError, PoolUnavailableError, IncompleteRead) as exc:
+            if not course_cache.unavailable(exc):
+                raise
+        else:
+            return installed, True
+    local = course_cache.local_revision(store, entry)
+    if not local or not _offline_base(env, store, local):
+        io.write(f"{ref}: для запуска офлайн сначала загрузите задание и его слои с пула.\n")
+        return None, False
+    io.write(f"Пул недоступен. Запускаю {local} офлайн.\n")
+    return local, False
 
 
 def _run_pool_task(env: Home, url: str, user: str, token: str, ref: str,  # noqa: PLR0913, PLR0917
-                   io: Io, *, update: bool = True) -> tuple[int, bool | None]:
+                   io: Io, *, update: bool = True, cached_only: bool = False) -> tuple[int, bool | None]:
     """Run ONE pool task; return (exit code, solved) -- None when nothing was graded (locked/failed)."""
     client0 = RemoteRegistry(url)
-    entry = next((e for e in client0.catalog(token=token) if str(e["ref"]) == ref), None)
+    store = ImageStore(env.images)
+    catalog = course_cache.CourseCatalog(env.root, url, user)
+    rows, online = (catalog.cached() or [], False) if cached_only else catalog.fetch(client0, token, store)
+    entry = next((e for e in rows if str(e["ref"]) == ref or
+                  (ref.isdigit() and e["number"] == int(ref))), None)
+    if entry is None and (ref.isdigit() or not online):
+        msg = f"нет задания {ref} в каталоге курса"
+        raise RuntimeError(msg)
+    if entry:
+        ref = str(entry["ref"])
     if entry is not None and not runnable(entry):
         io.write("\x1b[33mзадание сейчас недоступно\x1b[0m\n")   # visible in the list, but locked
         return 0, None
-    outcome: dict[str, bool | None] = {"solved": None}   # stays None unless the console ran
-    store = ImageStore(env.images)
     client = RemoteRegistry(url, token=token)
-    # Fetch the task image if missing, refresh it if the pool re-published it (digest changed).
-    # The base is NOT pulled here: ensure_base_image(pool=client) inside _run_task fetches or
-    # refreshes it and degrades to a good local base when the download fails or is torn.
-    _fetch_pool_task(client, RemoteRegistry(url), token, ref, store,
-                     str(entry.get("digest")) if entry else "", update=update)
+    if online:
+        replay_pending(env, url, user, token)
+    entry = entry or {"ref": ref}
+    with store.running():
+        run_ref, online = _prepare_course_run(env, client, store, entry, io, online=online, update=update)
+        if run_ref is None:
+            return 1, None
+        result = _play_course_task(env, client, user, token, run_ref, entry, io, online=online)
+    if online:
+        course_cache.prune_completed(store, [run_ref])
+    return result
 
+
+def _play_course_task(env: Home, client: RemoteRegistry, user: str, token: str, run_ref: str, entry: dict,  # noqa: PLR0913, PLR0917
+                      io: Io, *, online: bool) -> tuple[int, bool | None]:
+    store = ImageStore(env.images)
+    outcome: dict[str, bool | None] = {"solved": None}
+    ref = entry["ref"]
     # The session goes to the pool while it runs: the teacher sees the attempts (spec 2026-10-16).
     # A task the pool has already credited is practice: nothing is sent, the first solution stays
     # (user, 2026-10-16: «зачтенные даже не отправляй и не получай, не обрабатывай»).
-    credited = _credited_on_pool(client0, token, user, ref)
+    credited = bool(entry and entry.get("solved_n")) or (online and _credited_on_pool(client, token, user, ref))
     live: list[dict[str, object]] = []
-    uploader = AttemptUploader(RemoteRegistry(url), ref, live, token=token,
-                               outbox=_outbox_dir(env))
-    if credited:
-        uploader.disabled = True
-    else:
-        threading.Thread(target=flush_outbox, args=(RemoteRegistry(url), _outbox_dir(env), token),
-                         daemon=True).start()   # sessions left offline earlier
+    course = str(entry.get("course") or getattr(client, "course", None) or "")
+    arch = store.architecture
+    url = client.base_url
+    sender = RemoteRegistry(url, architecture=arch, course_override=course)
+    folder = _outbox_dir(env, url, user) / arch / ("course-" + urllib.parse.quote(course, safe=""))
+    uploader = AttemptUploader(sender, ref, live, token=token, outbox=folder)
+    uploader.disabled = credited   # practice sessions never enter the outbox
+    if online and not credited:
         uploader.start()
+    digest = task_digest(task_dir(run_ref, store)) if not credited else ""
 
     def _submit(completed: bool, history: list[dict[str, object]]) -> None:  # noqa: FBT001
         outcome["solved"] = completed
-        uploader.close("passed" if completed else "abandoned")
         if not completed:
-            return  # only report a real completion; the server digest-gates the credit
+            return  # the finally block closes abandoned sessions
+        mark_solved(env, ref)
         if credited:
-            mark_solved(env, ref)
             return
-        mark_solved(env, ref)   # record «решено» locally before the network: a failed submit keeps it
-        save_solution(env.root, ref, uploader.record("passed"))   # viewable offline (p in the TUI)
-        digest = task_digest(task_dir(ref, store))
-        authenticity = _authenticity(history)
-        try:
-            result = RemoteRegistry(url).submit(ref, digest, passed=True, token=token,
-                                                history=history, authenticity=authenticity,
-                                                session_id=uploader.session_id)
-        except (urllib.error.URLError, RuntimeError, ValueError) as exc:
-            io.write(f"\x1b[33mне зачтено (нет связи?): {exc}\x1b[0m\n"
-                     "\x1b[2m  позже нажмите s в меню для самопроверки\x1b[0m\n")
-            return
-        if result.get("status") == "unavailable" and entry and entry.get("preview"):
-            io.write("\x1b[2mзадание скрыто от проходящих курс — прогон автора не засчитывается\x1b[0m\n")
-            return
-        if result.get("status") != "passed":             # success is silent: «РЕШЕНО» was shown
-            io.write(f"\x1b[33mне зачтено: {result.get('reason', result.get('status'))}"
-                     "\x1b[0m\n")
+        save_solution(env.root, ref, uploader.record("passed"))
+        result = uploader.close("passed", online=online, result={
+            "digest": digest, "history": history, "authenticity": _authenticity(history)})
+        _report_submission(io, result, preview=bool(entry and entry.get("preview")))
 
     try:
-        rc = cmd_run(env, ref, io, student_id=user, on_complete=_submit, pool=client, history=live)
+        rc = cmd_run(env, run_ref, io, student_id=user, on_complete=_submit, pool=client if online else None,
+                     history=live, **({} if online else {"offline": True}))
     finally:
-        uploader.close("abandoned")   # no-op after _submit closed it; covers a crashed console
+        uploader.close("abandoned", online=online)   # no-op after a passed or practice session
     return rc, outcome["solved"]
 
 
@@ -3420,12 +3536,16 @@ def run_main(parser: argparse.ArgumentParser,
     including how a missing sub-command is handled.
     """
     real_argv = list(argv) if argv is not None else sys.argv[1:]
-    if real_argv[:1] != ["uninstall"]:     # no point in updating what is about to go
+    args = parser.parse_args(argv)
+    student_session = parser.prog == "hashpass" and args.command in (None, "run")
+    if not student_session and args.command != "uninstall":
         with contextlib.suppress(Exception):   # self-update is best-effort; never block the CLI
             check_and_update(parser.prog, real_argv)
-    args = parser.parse_args(argv)
     try:
         env = build_env()
+        if student_session:
+            with student_session_update(parser.prog, real_argv):
+                return dispatch(env, args)
         return dispatch(env, args)
     except (KeyboardInterrupt, EOFError):
         sys.stderr.write(f"\n{parser.prog}: прервано\n")

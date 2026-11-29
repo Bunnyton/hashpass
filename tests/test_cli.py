@@ -698,22 +698,22 @@ def test_readme_shows_the_theory_then_the_last_word_then_the_task(monkeypatch):
 
 
 @pytest.mark.tier1
-def test_a_task_with_a_local_copy_is_not_updated_without_a_yes(tmp_path):
-    """User 2026-10-22 (TODO): new versions of course tasks download only after «скачать?» -- yes."""
+def test_a_task_fetches_the_grader_of_the_resolved_revision(tmp_path):
+    """A moving tag and its grader resolve to the same concrete revision."""
     calls: list[str] = []
 
     class Pool:
         def pull_many(self, _refs: list, _store: object, **_kw: object) -> None:
             calls.append("image")
+            _kw["before_alias"]({"a/b:1": "a/b:1_v2"})
 
         def pull_task(self, _ref: str, _tdir: object, **_kw: object) -> None:
             assert _ref == "a/b:1_v2"
             calls.append("task")
 
     (tmp_path / "task").mkdir()
-    store = SimpleNamespace(exists=lambda _r: True, alias_of=lambda _r: "a/b:1_v2",
+    store = SimpleNamespace(root=tmp_path, prune_revisions=lambda *_a, **_kw: None, exists=lambda _r: True,
                             get=lambda _r: SimpleNamespace(layer=tmp_path / "layer"))
-    cli._fetch_pool_task(Pool(), Pool(), "", "a/b:1", store, "sha256:new", update=False)  # noqa: SLF001
-    assert calls == []                                       # the copy here runs as it is
-    cli._fetch_pool_task(Pool(), Pool(), "", "a/b:1", store, "sha256:new", update=True)  # noqa: SLF001
+    entry = {"ref": "a/b:1", "digest": "sha256:new"}
+    assert cli._fetch_pool_task(Pool(), "a/b:1", store, entry) == "a/b:1_v2"  # noqa: SLF001
     assert calls == ["image", "task"]

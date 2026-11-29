@@ -416,3 +416,26 @@ def test_packing_detects_an_unreadable_directory(tmp_path):
         assert blobmod._layer_has_unreadable(tmp_path)  # noqa: SLF001
     finally:
         folder.chmod(0o700)
+
+
+@pytest.mark.tier1
+def test_failed_grader_swap_restores_existing_grader(tmp_path, monkeypatch):
+    dest = tmp_path / "task"
+    dest.mkdir()
+    (dest / "task-meta.json").write_text("old", encoding="utf-8")
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "task-meta.json").write_text("new", encoding="utf-8")
+    new = blobmod.pack_task(source)
+    rename = Path.rename
+
+    def fail_new(path: Path, target: Path) -> Path:
+        if path.suffix == ".new" and target == dest:
+            msg = "cannot publish new grader"
+            raise OSError(msg)
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", fail_new)
+    with pytest.raises(OSError, match="cannot publish new grader"):
+        blobmod.unpack_task(new, dest)
+    assert (dest / "task-meta.json").read_text(encoding="utf-8") == "old"

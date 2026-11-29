@@ -228,3 +228,24 @@ def test_a_slow_github_answer_still_finds_the_new_commit(monkeypatch):
 
     monkeypatch.setattr(version.subprocess, "run", run)
     assert version.remote_commit() == NEW
+
+
+@pytest.mark.tier1
+def test_student_session_starts_while_update_server_is_still_connecting(monkeypatch):
+    import threading  # noqa: PLC0415
+
+    waiting, release = threading.Event(), threading.Event()
+
+    def lookup() -> str:
+        waiting.set()
+        release.wait(2)
+        return NEW
+
+    monkeypatch.setattr(version, "installed_commit", lambda: OLD)
+    monkeypatch.setattr(version, "remote_commit", lookup)
+    monkeypatch.setattr(version, "_pip_install", lambda _c: pytest.fail("pending lookup blocked the session"))
+    try:
+        with version.student_session_update("hashpass", []):
+            assert waiting.wait(1)
+    finally:
+        release.set()
