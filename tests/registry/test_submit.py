@@ -108,9 +108,9 @@ def test_cmd_pool_run_submits_on_completion(registry, tmp_path, monkeypatch):
     pulls: list[tuple[list[str], bool]] = []
     orig = RemoteRegistry.pull_many
 
-    def spy_pull_many(self, refs, store, *, workers=8, refresh=False) -> list[str]:
+    def spy_pull_many(self, refs, store, *, workers=8, refresh=False, **kw: object) -> list[str]:
         pulls.append((list(refs), refresh))
-        return orig(self, refs, store, workers=workers, refresh=refresh)
+        return orig(self, refs, store, workers=workers, refresh=refresh, **kw)
 
     monkeypatch.setattr(RemoteRegistry, "pull_many", spy_pull_many)
 
@@ -173,15 +173,15 @@ def test_cmd_pool_run_pulls_only_the_task_even_when_pool_has_a_base(registry, tm
     pulls: list[tuple[list[str], bool]] = []
     orig = RemoteRegistry.pull_many
 
-    def spy_pull_many(self, refs, store, *, workers=8, refresh=False) -> list[str]:
+    def spy_pull_many(self, refs, store, *, workers=8, refresh=False, **kw: object) -> list[str]:
         pulls.append((list(refs), refresh))
-        return orig(self, refs, store, workers=workers, refresh=refresh)
+        return orig(self, refs, store, workers=workers, refresh=refresh, **kw)
 
     monkeypatch.setattr(RemoteRegistry, "pull_many", spy_pull_many)
     ran = _stub_cmd_run(monkeypatch)
     io = cli.Io(read=lambda _p: None, write=lambda _s: None, clock=lambda: "t")
     assert cli.cmd_pool_run(env, "1", io) == 0
-    assert pulls == [(["lab:1"], True)] and ran == ["lab:1"]
+    assert pulls == [(["lab:1"], True)] and ran == ["lab:1_v2"]
 
 
 @pytest.mark.tier2
@@ -209,7 +209,7 @@ def test_cmd_pool_run_survives_failing_base_download_with_local_base(registry, t
     ran = _stub_cmd_run(monkeypatch)
     io = cli.Io(read=lambda _p: None, write=lambda _s: None, clock=lambda: "t")
     assert cli.cmd_pool_run(env, "1", io) == 0                      # no raise
-    assert ran == ["lab:1"]
+    assert ran == ["lab:1_v2"]
     assert (local.get(cli.base_ref()).layer / "marker.txt").read_text(encoding="utf-8") == "local"
     # and the base path itself degrades to that local base instead of raising
     client = RemoteRegistry(registry.base_url)

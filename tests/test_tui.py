@@ -181,7 +181,7 @@ class _SlowClient(_StubClient):
 
     def pull_many(self, refs: list[str], _store: object, **kw: object) -> list[str]:
         progress = kw["progress"]
-        layers = [*refs]
+        layers = [*refs, kw["fallback_base"]]
         for ref in layers:
             progress(ref, 0, None)
         for ref in layers:
@@ -558,3 +558,38 @@ def test_a_new_version_waits_for_a_yes() -> None:
     assert "есть версия 2" in old.download_word()
     assert updates_to_ask([old, new], asked=set()) == [old]
     assert updates_to_ask([old, new], asked={("a:1", "d2")}) == []
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("change", ["course", "account", "revision", "grader", "locked", "removed"])
+def test_catalog_reload_discards_obsolete_queued_rows(tmp_path, change):
+    from hashpass import my_courses  # noqa: PLC0415
+
+    async def drive() -> None:
+        entries = [{"number": i, "ref": f"lab:{i}", "n": 1, "available": True, "digest": "first"}
+                   for i in (1, 2)]
+        app = PoolTUI(_env(tmp_path), f"http://{change}.queue.example", "student", "token")
+        app.client = _StubClient(entries)
+        app._autoload = False  # noqa: SLF001
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            with app.downloads_paused():
+                for row in app.rows:
+                    app._enqueue(row)  # noqa: SLF001
+                prior = list(app.rows)
+                if change == "course":
+                    my_courses.choose(app.env.root, app.url, "owner/next")
+                elif change == "account":
+                    app.user, app.token = "another", "second-token"
+                elif change == "removed":
+                    entries.clear()
+                else:
+                    for entry in entries:
+                        entry.update({"revision": {"n": 2}, "grader": {"digest": "second"},
+                                      "locked": {"available": False}}[change])
+                app._reload_catalog()  # noqa: SLF001
+                assert not app._pending and not app._jobs  # noqa: SLF001
+                assert all(new is not old for new in app.rows for old in prior)
+            await pilot.press("q")
+
+    asyncio.run(drive())

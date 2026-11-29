@@ -376,11 +376,12 @@ class PoolServer:
                 return _COPY + entry.ref              # an update waits: students keep the copy
         return None
 
-    def _view_revision(self, user: str | None, name: str, version: str) -> str | None:  # noqa: PLR0911
+    def _view_revision(self, user: str | None, name: str, version: str, *,  # noqa: PLR0911
+                       image_store: ImageStore | None = None) -> str | None:
         """
         Which stored revision `user` gets for `name:version`, or None (not found / not for them).
 
-        Its author and admins get what they ask for (a tag -> its newest revision). On courses:
+        Repository members get the newest revision of a tag outside an explicit course. On courses:
         a course's revision through the course; a public repository -- any revision to anyone; a
         private one -- its people and whoever takes a course built on it. A pool not on courses:
         the approved revision of a catalogued tag, any revision of a plain image (a base).
@@ -388,16 +389,18 @@ class PoolServer:
         resolved = self.resolve(name, version)
         if resolved is None:
             return None
-        if self._fresh_for(user, name):
+        fresh = self._fresh_for(user, name)
+        if fresh and not request.args.get("course"):
             return resolved
         tag, n, _latest = parse_version(version)
         hit = self._course_revision(user, name, tag, n, action="view")
         if hit is not None:                       # a course the caller may see holds it (anyone: public)
             ref = f"{name}:{revision_version(tag, hit[1])}"
             return ref if self.store.exists(ref) else None
+        if fresh:
+            return resolved
         if self.repo(name).visibility == "private":
-            return resolved if (self._may_see_repo(user, name)
-                                or self._reachable_in_course(user, resolved)) else None
+            return resolved if image_store is not None and self._reachable_in_course(user, resolved, image_store) else None
         # A public image or task, any version, to anyone: search it, run it, solve it outside a
         # course (user 2026-10-23) -- the course credit still goes only through a course. A tag
         # still under the old catalog's moderation (a pool not moved to courses) keeps it.
@@ -462,19 +465,23 @@ class PoolServer:
             return False
         return bool(course_model.task_waiting(course, block, task, self.passed_refs(user)))
 
-    def _reachable_in_course(self, user: str | None, ref: str) -> bool:
+    def _reachable_in_course(self, user: str | None, ref: str, store: ImageStore) -> bool:
         """Whether a private image `ref` is a parent/base of a task `user` gets through a course."""
-        for course in self.course_api.courses.all_fresh():
-            if not can(user, self.pool_perms(user), course, "play"):
+        courses = self.course_api.courses
+        wanted = request.args.get("course")
+        candidates = [courses.get(wanted)] if wanted else courses.all_fresh()
+        for course in candidates:
+            if course is None or not can(user, self.pool_perms(user), course, "play"):
                 continue
             for _block, task in course.tasks():
+                if self._shut_for(user, course, task):
+                    continue
                 latest = self.repo(task["repo"]).latest(task["tag"])
                 eff = course_model.effective_n(course, task, latest=latest.n if latest else None)
                 top = f"{task['repo']}:{revision_version(task['tag'], eff)}"
                 with contextlib.suppress(KeyError):
-                    chain = closure_refs(top, self.store)
-                    bases = [b for r in chain if (b := self._live_base(self.store.get(r).base))]
-                    if ref in chain or ref in bases:
+                    refs, _bases = self._image_closure(top, store, with_bases=True)
+                    if ref in refs[:-1]:
                         return True
         return False
 
@@ -1736,7 +1743,7 @@ class PoolServer:
     def _serve_image_for(self, name: str, version: str, store: ImageStore) -> Response:
         """HEAD/GET an image: the revision this caller gets (`_view_revision`), named in `X-Image-Ref`."""
         ref = f"{name}:{version}"
-        served = self._view_revision(self._token_user(), name, version)
+        served = self._view_revision(self._token_user(), name, version, image_store=store)
         if served is None:
             return self._not_found_head(ref) if request.method == "HEAD" else self._not_found(ref)
         if store is self.arm64 and not self._has_arm_variant(served):
@@ -2572,10 +2579,15 @@ class PoolServer:
             return out
         return resp
 
-    def _pin(self, parent: str) -> str | None:
-        """Pin a `from` parent to a revision ref: an explicit `_vN` as is, a tag -> its newest."""
-        p_name, _, p_version = parent.partition(":")
-        return self.resolve(p_name, p_version or "latest")
+    def _pin(self, parent: str, user: str, *, retained: tuple[str, ...]) -> str | None:
+        """Pin a dependency to a revision. A newly referenced private layer must be readable."""
+        name, _, version = parent.partition(":")
+        ref = self.resolve(name, version or "latest")
+        if ref and ref not in retained and self.repo(name).visibility == "private":
+            pinned_version = ref.partition(":")[2]
+            if self._view_revision(user, name, pinned_version, image_store=self.store) != ref:
+                return None
+        return ref
 
     def _variant_manifest(self, st: Staging, ref: str, parents: list[str], base: str | None,
                           grader: str) -> dict:
@@ -2638,7 +2650,7 @@ class PoolServer:
             raw_parents = staged.parents if staged else latest.parents
             pinned: list[str] = []
             for parent in raw_parents:
-                pin = self._pin(parent)
+                pin = self._pin(parent, user, retained=latest.parents if latest else ())
                 if pin is None:
                     st.remove()
                     return self._json(HTTPStatus.CONFLICT, {"error": f"родитель {parent} не найден на пуле — отправьте его первым"})
@@ -2652,8 +2664,10 @@ class PoolServer:
             t_digest = (task_digest(staged_task) if staged_task.is_dir()
                         else (latest.task_digest if latest else ""))
             raw_base = str(st.intent.get("base") or "")
-            base = self._pin(raw_base) if raw_base else (
-                self.store.get(latest_ref).base if latest_ref else None)
+            prev_base = self.store.get(latest_ref).base if latest_ref else None
+            base = prev_base
+            if raw_base:
+                base = self._pin(raw_base, user, retained=(prev_base,) if prev_base else ())
             if base and idx.visibility == "public" and self.repo(base.partition(":")[0]).visibility == "private":
                 st.remove()
                 return self._json(HTTPStatus.CONFLICT, {"error": f"публичный образ нельзя строить на приватной базе {base}"})
@@ -2664,7 +2678,6 @@ class PoolServer:
                 variants = self._variant_manifest(st, ref_tag, pinned, base, t_digest)
             except ValueError as exc:
                 return self._json(HTTPStatus.CONFLICT, {"error": str(exc)})
-            prev_base = self.store.get(latest_ref).base if latest_ref else None
             # attachments: compare the files only (their index records upload times)
             changed_files = any(
                 _tree_digest(getattr(st, kind)._dir(ref_tag) / sub) not in (  # noqa: SLF001
@@ -2784,7 +2797,22 @@ class PoolServer:
     def _missing_arm64(self, ref: str) -> Response:
         return self._json(HTTPStatus.NOT_FOUND, {"error": f"{ref}: на пуле нет варианта arm64"})
 
-    def _route_closure(self, tail: str, *, arm64: bool = False) -> Response:  # noqa: PLR0911, C901
+    def _image_closure(self, ref: str, store: ImageStore, *, with_bases: bool) -> tuple[list[str], dict[str, str]]:
+        """Return exactly the revision refs to download and the runtime bases used by their layers."""
+        refs = closure_refs(ref, store)
+        if not with_bases:
+            return refs, {}
+        bases = {r: live for r in refs if (base := store.get(r).base)
+                 and (live := self._live_base(base) or (base if store is self.arm64 else None))}
+        try:
+            below = [p for base in dict.fromkeys(bases.values()) for p in closure_refs(base, store)]
+        except KeyError:
+            if store is self.arm64:
+                raise
+            below = []  # Legacy AMD64 clients can supply a missing runtime base locally.
+        return list(dict.fromkeys([*below, *refs])), bases
+
+    def _route_closure(self, tail: str, *, arm64: bool = False) -> Response:  # noqa: PLR0911
         """
         Return the `from` chain of the revision this caller gets, ancestors first.
 
@@ -2796,10 +2824,10 @@ class PoolServer:
             return self._empty(HTTPStatus.NOT_FOUND)
         name, version = parts
         ref = f"{name}:{version}"
-        served = self._view_revision(self._token_user(), name, version)
+        store = self.arm64 if arm64 else self.store
+        served = self._view_revision(self._token_user(), name, version, image_store=store)
         if served is None:
             return self._not_found(ref)
-        store = self.arm64 if arm64 else self.store
         if arm64 and not self._has_arm_variant(served):
             return self._missing_arm64(ref)
         if served.startswith(_COPY):                  # the copy's own `from` chain, then the ref
@@ -2809,21 +2837,13 @@ class PoolServer:
             except KeyError as exc:
                 return self._not_found(str(exc.args[0]) if exc.args else ref)
             return self._json(HTTPStatus.OK, {"refs": [*dict.fromkeys(refs), ref]})
+        revisions = request.args.get("revisions") == "1"
         try:
-            refs = closure_refs(served, store)
+            refs, bases = self._image_closure(served, store, with_bases=revisions)
         except KeyError as exc:                 # one of its parents is missing
             missing = str(exc.args[0]) if exc.args else ref
             return self._missing_arm64(missing) if arm64 else self._not_found(missing)
-        if request.args.get("revisions") == "1":
-            bases = {r: live for r in refs if (base := store.get(r).base)
-                     and (live := self._live_base(base) or (base if arm64 else None))}
-            try:                                      # the pinned bases come first, with their chains
-                below = [x for b in dict.fromkeys(bases.values()) for x in closure_refs(b, store)]
-            except KeyError as exc:
-                if arm64:
-                    return self._missing_arm64(str(exc.args[0]))
-                below = []
-            refs = list(dict.fromkeys([*below, *refs]))
+        if revisions:
             images = {r: store.get(r) for r in refs}
             names = {r: img.origin.partition(":")[0] for r, img in images.items() if img.origin}
             result = {"refs": refs, "bases": bases, "parents": {r: list(img.parents) for r, img in images.items()}}

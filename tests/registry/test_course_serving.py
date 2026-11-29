@@ -80,3 +80,16 @@ def test_attempts_in_a_course_need_membership(pool: _Courses) -> None:
             "entries": [{"command": "git init", "output": ""}]}
     assert pool.call("POST", "/attempt", "kid", body)[0] == 200  # noqa: PLR2004
     assert pool.call("POST", "/attempt", "max", body)[0] == 404  # noqa: PLR2004
+
+
+@pytest.mark.tier1
+def test_repo_owner_gets_the_pinned_revision_when_reading_through_the_course(pool: _Courses) -> None:
+    pool.call("PUT", "/revisions/bob/git-init", "bob", {"visibility": "private"})
+    ref = "bob/git-init:1_v1"
+    path = "/bob/git-init/1?course=bob/linux"
+    for endpoint in ("image", "task"):
+        code, headers = _get(f"{pool.url}/{endpoint}{path}", pool.tok["bob"])
+        assert (code, headers["X-Image-Ref"]) == (200, ref)
+    assert pool.call("GET", f"/closure{path}&revisions=1", "bob")[1]["refs"] == [ref]
+    code, headers = _get(f"{pool.url}/task/bob/git-init/1", pool.tok["bob"])
+    assert (code, headers["X-Image-Ref"]) == (200, "bob/git-init:1_v2")

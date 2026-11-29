@@ -250,3 +250,73 @@ def test_owner_can_reserve_a_private_repository_before_upload(registry):
     assert result["tags"] == {}
     with pytest.raises(urllib.error.HTTPError):
         client.repo_settings("other/private-base", token=token, visibility="private", create=True)
+
+
+@pytest.fixture
+def private_task(registry, tmp_path):
+    pool = _Courses(registry, tmp_path)
+    author = RemoteRegistry(pool.url, token=pool.tok["bob"], architecture="amd64")
+    stores = {a: ImageStore(tmp_path / a, architecture=a) for a in ("amd64", "arm64")}
+    for name in ("bob/lower", "bob/base", "bob/lab"):
+        author.repo_settings(name, visibility="private", create=True)
+    for store in stores.values():
+        _seed(store, "bob/lower")
+        _seed(store, "bob/base", ("bob/lower:1",))
+        _seed(store, "bob/lab")
+        for ref in ("bob/base:1", "bob/lab:1"):
+            grader = store.get(ref).layer.parent / "task"
+            grader.mkdir()
+            (grader / "expected").write_text(store.architecture)
+    arm = {"arm64": stores["arm64"]}
+    author.push(stores["amd64"], "bob/base:1", variants=arm, token=pool.tok["bob"])
+    author.push(stores["amd64"], "bob/lab:1", variants=arm, base="bob/base:1", token=pool.tok["bob"])
+    path = _course(pool, visibility="private")
+    assert pool.call("POST", f"{path}/tasks", "bob", {"repo": "bob/lab", "tag": "1"})[0] == HTTPStatus.CREATED
+    assert pool.call("PUT", f"{path}/members/kid", "bob", {"role": "member"})[0] == HTTPStatus.OK
+    use_course(pool.url, "bob/linux")
+    try:
+        yield pool
+    finally:
+        use_course(pool.url, None)
+
+
+@pytest.mark.parametrize("arch", ["amd64", "arm64"])
+def test_member_can_pull_the_private_base_and_its_parents(private_task, tmp_path, arch):
+    pool = private_task
+    kid = RemoteRegistry(pool.url, token=pool.tok["kid"], architecture=arch)
+    outsider = RemoteRegistry(pool.url, token=pool.tok["max"], architecture=arch)
+    dest = ImageStore(tmp_path / "student", architecture=arch)
+    refs = ["bob/lower:1_v1", "bob/base:1_v1", "bob/lab:1_v1"]
+    assert all(not outsider.has_image(ref) for ref in refs)
+    assert kid.closure("bob/lab:1") == refs
+    assert kid.pull_many(["bob/lab:1"], dest) == refs
+    assert (dest.get(refs[0]).layer / "machine").read_text() == arch
+    kid.pull_task("bob/lab:1", tmp_path / "grader", token=pool.tok["kid"])
+    assert (tmp_path / "grader" / "expected").read_text() == arch
+    with pytest.raises(RuntimeError, match="bob/base"):
+        kid.pull_task("bob/base:1", tmp_path / "base-grader", token=pool.tok["kid"])
+
+
+def test_hidden_private_task_grants_no_image_access(private_task):
+    pool = private_task
+    path = "/courses/bob/linux/tasks/bob/lab:1"
+    assert pool.call("PUT", path, "bob", {"hidden": True})[0] == HTTPStatus.OK
+    kid = RemoteRegistry(pool.url, token=pool.tok["kid"])
+    assert not kid.has_image("bob/lab:1")
+    assert not kid.has_image("bob/base:1")
+    assert not kid.has_image("bob/lower:1")
+
+
+@pytest.mark.parametrize("kind", ["parent", "base"])
+def test_private_dependencies_require_the_publisher_to_have_access(private_task, kind):
+    pool = private_task
+    dependency = "bob/base:1_v1"
+    for user, expected in (("max", HTTPStatus.CONFLICT), ("kid", HTTPStatus.CREATED)):
+        name = f"{user}/child"
+        pool.call("PUT", f"/revisions/{name}", user, {"visibility": "private", "create": True})
+        body = {"base": dependency} if kind == "base" else {}
+        stage = pool.call("POST", f"/revisions/{name}/1", user, body)[1]["staging"]
+        parents = (dependency,) if kind == "parent" else ()
+        pool.put("image", name, "1", stage, pool.blob(name, "1", "child", parents), user)
+        assert pool.commit(name, "1", stage, user)[0] == expected
+        assert pool.r.store.exists(f"{name}:1_v1") == (expected == HTTPStatus.CREATED)

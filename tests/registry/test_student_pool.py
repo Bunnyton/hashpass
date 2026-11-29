@@ -215,3 +215,36 @@ def test_attach_source_falls_back_to_an_attachment_on_an_old_pool(tmp_path):
     cli._attach_source(client, "u/lab:1", tdir, cli.Io(read=lambda _p: None, write=out.append,   # noqa: SLF001
                                                          clock=lambda: ""))
     assert [c[2] for c in client.calls] == ["source.tar.gz"]
+
+
+@pytest.mark.tier2
+def test_lost_grade_acknowledgement_replays_one_solution(registry, tmp_path, monkeypatch):
+    from hashpass.attempts import AttemptUploader, flush_outbox  # noqa: PLC0415
+
+    client = RemoteRegistry(registry.base_url)
+    token = client.register("stud", "pass123!", group="G")
+    ref, digest = "lab:1", "earned"
+    Catalog(registry.catalog_path).add_task(ref, digest, hidden=False, auto=True)
+    outbox = tmp_path / "outbox"
+    history = [{"command": "pwd", "output": "/home/stud"}]
+    uploader = AttemptUploader(client, ref, history, token=token, outbox=outbox)
+    post = client._post_json  # noqa: SLF001
+
+    def lose_submit_reply(endpoint, payload, **kwargs: object) -> dict:
+        answer = post(endpoint, payload, **kwargs)
+        if endpoint == "/submit":
+            msg = "connection dropped after the server accepted the grade"
+            raise urllib.error.URLError(msg)
+        return answer
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(client, "_post_json", lose_submit_reply)
+        assert uploader.close("passed", result={"digest": digest, "history": history}) is None
+    accepted = client.progress(token=token)["stud"][ref]
+    assert accepted["status"] == "passed"
+    assert flush_outbox(client, outbox, token) == 1
+    assert flush_outbox(client, outbox, token) == 0
+    assert client.progress(token=token)["stud"][ref] == accepted
+    solution = client.solution(ref, token=token)
+    assert solution["session_id"] == uploader.session_id
+    assert [item["command"] for item in solution["entries"]] == ["pwd"]

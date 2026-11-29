@@ -1,5 +1,6 @@
 """Local image store: images/<name>/<version>/{layer/,meta.json}."""
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -7,11 +8,13 @@ import shutil
 import subprocess
 import tempfile
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TextIO
 
 from hashpass.architecture import current_arch, normalize_arch
+from hashpass.registry.revisions import parse_version
 
 _DEFAULT_VERSION = "latest"
 # A version, and each "/"-separated segment of a name, must be ONE safe path component: no "\",
@@ -75,6 +78,26 @@ class StoredImage:
     base: str | None = None            # server: the pinned base revision it was built on
     origin: str | None = None          # a clone's image: the pool image it came from (spec 2026-10-23 §3)
     architecture: str = "amd64"
+    explicit_pull: bool = False        # a numbered revision explicitly requested by the user
+
+
+def _reachable(roots: Iterable[str], dependencies: dict[str, tuple[str, ...]]) -> set[str]:
+    """Follow stored parent and base references from the supplied physical images."""
+    pending = list(roots)
+    seen: set[str] = set()
+    while pending:
+        ref = pending.pop()
+        if ref in seen or ref not in dependencies:
+            continue
+        seen.add(ref)
+        pending.extend(dependencies[ref])
+    return seen
+
+
+def _collectible(image: StoredImage) -> bool:
+    """Only downloaded, unpinned numbered revisions are disposable."""
+    return bool(parse_version(image.version)[1] and image.pool_digest and not image.explicit_pull
+                and not image.build_key and not image.taskfile_path and not image.blob)
 
 
 def _split_ref(ref: str) -> tuple[str, str]:
@@ -309,7 +332,8 @@ class ImageStore:
                            digest=meta.get("digest"), blob=meta.get("blob"),
                            pool_digest=meta.get("pool_digest"),
                            pool_digests=dict(meta.get("pool_digests") or {}),
-                           base=meta.get("base"), origin=meta.get("origin"), architecture=self.architecture)
+                           base=meta.get("base"), origin=meta.get("origin"), architecture=self.architecture,
+                           explicit_pull=bool(meta.get("explicit_pull")))
 
     def set_taskfile_path(self, ref: str, taskfile_path: str) -> None:
         """Record (in meta.json) the Taskfile an image was built from, for push to attach later."""
@@ -420,7 +444,65 @@ class ImageStore:
         if dest.is_dir():
             _remove_tree(dest)
 
-    def set_meta_field(self, ref: str, key: str, value: str) -> None:
+    def _open_lock(self, name: str) -> TextIO:
+        self._root.mkdir(parents=True, exist_ok=True)
+        return (self._root / name).open("a")
+
+    @contextlib.contextmanager
+    def pull_lock(self) -> Iterator[None]:
+        """Serialize downloads and cache collection across clients sharing this image store."""
+        with self._open_lock(".pull.lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    @contextlib.contextmanager
+    def running(self) -> Iterator[None]:
+        """Keep every mounted lower layer until this container and its mounts have exited."""
+        with self._open_lock(".running.lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            yield
+
+    def prune_revisions(self, current_refs: Iterable[str], *, retained_refs: Iterable[str] = ()) -> None:
+        """Collect superseded downloads when no container or transfer is using the store."""
+        with self._open_lock(".running.lock") as runs, self._open_lock(".pull.lock") as pulls:
+            try:
+                fcntl.flock(runs, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(pulls, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            raw = self.builds_only()
+            images = {ref: raw.get(ref) for ref in self.list()}
+            aliases = self._aliases()
+
+            def resolve(ref: str) -> str:
+                canonical = ":".join(_split_ref(ref))
+                return aliases.get(canonical, canonical)
+
+            dependencies = {ref: tuple(resolve(p) for p in img.parents)
+                            + ((resolve(img.base),) if img.base else ())
+                            for ref, img in images.items()}
+            current = _reachable((resolve(r) for r in current_refs), dependencies)
+            families = set()
+            for ref in current:
+                img = images[ref]
+                tag, n, _ = parse_version(img.version)
+                if n is not None and img.pool_digest:
+                    families.add((img.name, tag))
+
+            superseded = set()
+            for ref in images.keys() - current:
+                img = images[ref]
+                tag, n, _ = parse_version(img.version)
+                if n is not None and (img.name, tag) in families:
+                    superseded.add(ref)
+            # Dropped parents can also go, unless another image, course or user still needs them.
+            candidates = {r for r in _reachable(superseded, dependencies) if _collectible(images[r])}
+            keep = current | set(aliases.values()) | {resolve(r) for r in retained_refs}
+            keep.update(images.keys() - candidates)
+            for ref in candidates - _reachable(keep, dependencies):
+                self.remove(ref)
+
+    def set_meta_field(self, ref: str, key: str, value: str | bool) -> None:  # noqa: FBT001 (metadata field value)
         """Record one extra field in a stored image's meta.json (e.g. the base it was built on)."""
         name, version = self._resolve(*_split_ref(ref))
         meta = self._read_meta(name, version)

@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 import urllib.error
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -32,13 +32,13 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Footer, Input, Label, Static, Tree
 
-from hashpass import account, my_courses
-from hashpass.attempts import flush_outbox, sync_solutions
+from hashpass import account, course_cache, my_courses
+from hashpass.attempts import sync_solutions
 from hashpass.auth_screens import LoginScreen
 from hashpass.course_cli import JOIN_COMMENT_QUESTION, origin_said
 from hashpass.course_screen import LINK_PREFIX, AskScreen, CoursePicker
 from hashpass.imagestore.store import ImageStore, registry_key
-from hashpass.registry.remote import RemoteRegistry
+from hashpass.registry.remote import PoolUnavailableError, RemoteRegistry
 from hashpass.taskdigest import task_digest
 from hashpass.treekeys import VIM_BINDINGS, vim_walk
 from hashpass.viewer import SolutionViewer, SourceViewer, listing_or_taskfile
@@ -94,6 +94,15 @@ def _read_line(prompt: str) -> str | None:
 
 
 @dataclass
+class QueuedDownload:
+    """Identity and fixed pool client captured when a catalog row enters the queue."""
+
+    client: RemoteRegistry = field(repr=False)
+    scope: tuple[str, str, str, str] = field(repr=False)  # pool, user, token, course
+    cancelled: bool = False
+
+
+@dataclass
 class TaskRow:
     """One live row in the TUI (server-supplied + local download + credit state)."""
 
@@ -123,6 +132,7 @@ class TaskRow:
     mine: bool = False              # sent by this viewer: its task in the course or its proposal
     waiting_for: tuple[str, ...] = ()   # the task opens once these blocks/tasks are solved (2026-11-01, -05)
     block_waiting_for: tuple[str, ...] = ()   # what its block (the header) still waits for
+    download: QueuedDownload | None = field(default=None, repr=False, compare=False)
 
     def locked_word(self) -> str:
         """«откроется, когда решите: «Git», «Regex»» for a block still waiting, else ""."""
@@ -324,6 +334,9 @@ class PoolTUI(App):
         self.store = ImageStore(env.images)
         self.rows: list[TaskRow] = []
         self._load_error: str | None = None    # why the catalog could not be fetched
+        self._online = False
+        self._checking = False
+        self._sync_worker: threading.Thread | None = None
         self._rows_lock = threading.Lock()
         # Background downloads, `docker pull` style: tasks queue up and go ONE BY ONE; the
         # layers of the current task download in parallel, each with its own bar. The worker
@@ -403,6 +416,7 @@ class PoolTUI(App):
         self._theme_loaded = True
         threading.Thread(target=self._download_worker, daemon=True).start()
         self.set_interval(_TICK, self._tick)
+        self.set_interval(30, self._retry_offline)
         if not self.token:
             self._ask_login()
             return
@@ -418,6 +432,7 @@ class PoolTUI(App):
         if session is None:
             self.exit()
             return
+        self._discard_downloads([])
         self.url, self.user, self.token = session
         self.client = RemoteRegistry(self.url, token=self.token)
         self.call_after_refresh(self._start_session)   # the login screen is off the stack by then
@@ -436,25 +451,64 @@ class PoolTUI(App):
         """Check the account, load the catalog, pull the solutions kept on the pool."""
         self.title = f"hashpass · {self.user}"
         self.role, self.perms = "student", None
-        try:
-            me = self.client.me(token=self.token)
-            self.role = str(me.get("role") or "student")
-            boxes = me.get("perms")
-            self.perms = frozenset(boxes) if isinstance(boxes, list) else None
-        except urllib.error.HTTPError as exc:
-            if exc.code == HTTPStatus.UNAUTHORIZED:      # an admin deleted the account
+        cache = course_cache.CourseCatalog(self.env.root, self.url, self.user)
+        if (rows := cache.cached()) is not None:
+            self._reload_catalog(cached=rows)
+        self._check_connection()
+
+    def _retry_offline(self) -> None:
+        if not self.token:
+            return
+        if self._online:
+            self._background_sync()
+        else:
+            self._check_connection()
+
+    def _check_connection(self) -> None:
+        if self._checking:
+            return
+        self._checking = True
+        client, token = self.client, self.token
+
+        def probe() -> None:
+            me, listed, error = {}, None, None
+            try:
+                me = client.me(token=token)
+            except (AttributeError, urllib.error.HTTPError) as exc:
+                if getattr(exc, "code", None) == HTTPStatus.UNAUTHORIZED:
+                    error = exc
+            except (PoolUnavailableError, OSError) as exc:
+                error = exc
+            if error is None:
+                with contextlib.suppress(Exception):  # an older pool may lack courses
+                    listed = client.courses(token=token)
+            if not self._stopping:
+                with contextlib.suppress(RuntimeError):  # the app may already have closed
+                    self.call_from_thread(self._session_checked, token, me, listed, error)
+        threading.Thread(target=probe, daemon=True).start()
+
+    def _session_checked(self, token: str, me: dict, listed: list | None, error: Exception | None) -> None:
+        self._checking = False
+        if self.token != token:
+            if self.token:
+                self._check_connection()
+            return
+        if error is not None:
+            if isinstance(error, urllib.error.HTTPError) and error.code == HTTPStatus.UNAUTHORIZED:
                 gone = self.user
                 account.logout(self.env, self.url)
                 self.token = ""
-                self._ask_login(f"Аккаунта «{gone}» больше нет на пуле — войдите или "
-                                "зарегистрируйтесь заново.")
-                return
-        except Exception:                                  # noqa: BLE001, S110  (offline / old pool)
-            pass
-        try:
-            listed = self.client.courses(token=self.token)
-        except Exception:                                  # noqa: BLE001  (offline / old pool)
-            listed = None
+                self._discard_downloads([])
+                self.rows = []
+                self._paint_tree()
+                self._ask_login(f"Аккаунта «{gone}» больше нет на пуле — войдите или зарегистрируйтесь заново.")
+            else:
+                cache = course_cache.CourseCatalog(self.env.root, self.url, self.user)
+                self._reload_catalog(cached=cache.cached() or [], error=str(error))
+            return
+        self.role = str(me.get("role") or "student")
+        boxes = me.get("perms")
+        self.perms = frozenset(boxes) if isinstance(boxes, list) else None
         self.courses_mode = listed is not None
         if self.courses_mode:
             self._origins = {str(r["ref"]): r.get("origin") for r in listed}
@@ -465,16 +519,24 @@ class PoolTUI(App):
             self._course_title()
         self.refresh_bindings()
         self._reload_catalog()
-        threading.Thread(target=self._sync_solutions, args=(self.token,), daemon=True).start()
         # Textual toast in the corner -- friendly hello, not a modal
         self.notify(f"Добро пожаловать, {self.user}!", severity="information", timeout=4)
 
-    def _sync_solutions(self, token: str) -> None:
+    def _background_sync(self, *, connected: bool = False) -> None:
+        from hashpass.cli import _outbox_dir  # noqa: PLC0415
+        if self._sync_worker is not None and self._sync_worker.is_alive():
+            return
+        if not connected and not any(_outbox_dir(self.env, self.url, self.user).glob("*/course-*/*.json")):
+            return
+        self._sync_worker = threading.Thread(target=self._sync_solutions, args=(self.url, self.user, self.token),
+                                             daemon=True)
+        self._sync_worker.start()
+
+    def _sync_solutions(self, url: str, user: str, token: str) -> None:
         """Background: send sessions left offline; pull solutions solved on other devices."""
-        from hashpass.cli import _outbox_dir, load_solved, mark_solved  # noqa: PLC0415
-        client = RemoteRegistry(self.url)
-        with contextlib.suppress(Exception):
-            flush_outbox(client, _outbox_dir(self.env), token)
+        from hashpass.cli import load_solved, mark_solved, replay_pending  # noqa: PLC0415
+        client = RemoteRegistry(url)
+        credited = replay_pending(self.env, url, user, token)
         solved = load_solved(self.env)
         marked: list[str] = []
 
@@ -485,7 +547,7 @@ class PoolTUI(App):
         pulled = 0
         with contextlib.suppress(Exception):
             pulled = sync_solutions(self.env.root, client, token, mark)
-        if (pulled or marked) and token == self.token:
+        if (credited or pulled or marked) and token == self.token:
             with contextlib.suppress(Exception):          # the app may be closing
                 self.call_from_thread(self._reload_catalog)
 
@@ -592,6 +654,7 @@ class PoolTUI(App):
 
     def _open_course(self, ref: str, view: dict) -> None:
         """Make the course current and load its catalog."""
+        self._discard_downloads([])
         my_courses.choose(self.env.root, self.url, ref)
         self._origins = getattr(self, "_origins", {}) | {ref: view.get("origin")}
         self._course_title()
@@ -608,6 +671,7 @@ class PoolTUI(App):
                 return
             account.logout(self.env, self.url)
             self.token = ""
+            self._discard_downloads([])
             self.role, self.perms = "student", None
             with self._rows_lock:
                 self.rows = []
@@ -639,22 +703,38 @@ class PoolTUI(App):
 
     # -- data -------------------------------------------------------------
 
-    def _reload_catalog(self) -> None:
-        """Fetch catalog + progress + local-solved, rebuild `self.rows`, redraw the tree."""
-        from hashpass.cli import (  # noqa: PLC0415  (avoid cycle at module load)
-            load_solved,
-            runnable,
-            task_dir,
-        )
+    def _download_state(self, entry: dict) -> str:
+        from hashpass.cli import _offline_base  # noqa: PLC0415
+        local = course_cache.local_revision(self.store, entry)
+        if not local or not _offline_base(self.env, self.store, local):
+            return "ожидает"
+        if self._online and course_cache.revision(entry) != local:
+            return "обновление"
+        return "готово"
+
+    def _catalog_entries(self, cached: list[dict] | None, error: str) -> tuple[list[dict], bool]:
+        was_online = self._online
         try:
-            entries = self.client.catalog(token=self.token)
-            self._load_error = None
-        except Exception as exc:                           # noqa: BLE001 (offline)
-            entries = []
+            cache = course_cache.CourseCatalog(self.env.root, self.url, self.user)
+            entries, self._online = (cached, False) if cached is not None else cache.fetch(
+                self.client, self.token, self.store)
+            self._load_error = error or None
+        except Exception as exc:                           # noqa: BLE001 (show the server's reason)
+            entries, self._online = [], False
             self._load_error = str(exc) or type(exc).__name__
+        self._discard_downloads(entries if self._online else [])
+        self.sub_title = "" if self._online else "Офлайн · загруженные задания"
+        return entries, self._online and not was_online
+
+    def _reload_catalog(self, *, cached: list[dict] | None = None, error: str = "") -> None:
+        """Fetch catalog + progress + local-solved, rebuild the rows and redraw the tree."""
+        from hashpass.cli import load_solved, runnable  # noqa: PLC0415
+        entries, connected = self._catalog_entries(cached, error)
+        if self._online:
+            self._background_sync(connected=connected)
         solved = load_solved(self.env)
         try:
-            mine = self.client.progress(token=self.token).get(self.user, {})
+            mine = self.client.progress(token=self.token).get(self.user, {}) if self._online else {}
         except Exception:                                  # noqa: BLE001
             mine = {}
         rows: list[TaskRow] = []
@@ -664,18 +744,14 @@ class PoolTUI(App):
                 continue
             hidden = not runnable(e)
             digest = str(e.get("digest", ""))
-            ready = stale = False
-            if self.store.exists(ref):
-                tdir = task_dir(ref, self.store)
-                ready = tdir.exists() and task_digest(tdir) == digest
-                stale = tdir.exists() and not ready and bool(digest)    # an older version is here
-            server_status = None
+            state = self._download_state(e)
+            server_status = "passed" if e.get("solved_n") else None
             if isinstance(mine.get(ref), dict):
                 server_status = str(mine[ref].get("status") or "") or None
             job = self._jobs.get(ref)
             if job is not None:              # downloading right now: keep the live row object
                 job.number, job.server, job.local = int(e.get("number") or 0), server_status, ref in solved
-                job.n, job.solved_n = int(e.get("n") or 0), int(e.get("solved_n") or 0)
+                job.solved_n = int(e.get("solved_n") or 0)
                 job.outside, job.mine = bool(e.get("outside")), bool(e.get("mine"))
                 rows.append(job)
                 continue
@@ -683,7 +759,7 @@ class PoolTUI(App):
                 ref=ref, number=int(e.get("number") or 0), block=str(e.get("block_name", "")),
                 available=bool(e.get("available", True)), digest=digest,
                 server=server_status, local=ref in solved,
-                state="готово" if ready else ("обновление" if stale else "ожидает"), hidden=hidden,
+                state=state, hidden=hidden,
                 preview=bool(e.get("preview", False)), task_hidden=bool(e.get("hidden", False)),
                 block_id=str(e.get("block_id", "")), block_open=bool(e.get("block_open", True)),
                 moderation=str(e.get("state") or "approved"),
@@ -698,9 +774,17 @@ class PoolTUI(App):
         with self._rows_lock:
             self.rows = rows
         self._paint_tree()
-        if self._autoload:
-            self._autoqueue()
-        self._ask_updates()
+        if connected:
+            threading.Thread(target=self._clean_downloads, args=(rows,), daemon=True).start()
+        if self._online and not self._picking:
+            if self._autoload:
+                self._autoqueue()
+            self._ask_updates()
+
+    def _clean_downloads(self, rows: list[TaskRow]) -> None:
+        ready = [f"{r.ref}_v{r.n}" if r.n else r.ref for r in rows if r.state == "готово"]
+        if ready:
+            course_cache.prune_completed(self.store, ready)
 
     def _ask_updates(self) -> None:
         """Ask once «скачать?» about new versions of downloaded tasks (TODO 2026-10-22) -- never silently."""
@@ -714,14 +798,39 @@ class PoolTUI(App):
         def _done(yes: bool | None) -> None:  # noqa: FBT001
             if yes:
                 for row in todo:
-                    self._enqueue(row)
+                    if any(current is row for current in self.rows):
+                        self._enqueue(row)
         self.push_screen(ConfirmScreen(f"Вышли новые версии: {escape(names)}{more}. Скачать?\n"
                                        "[dim]нет — останутся загруженные; решённое в них засчитывается[/]"),
                          _done)
 
+    def _download_scope(self) -> tuple[str, str, str, str]:
+        return (self.url, self.user, self.token, my_courses.current(self.env.root, self.url) or "")
+
+    def _capture_download(self) -> QueuedDownload:
+        scope = self._download_scope()
+        client = self.client
+        if isinstance(client, RemoteRegistry):
+            client = replace(client, token=self.token, course_override=scope[3])
+        return QueuedDownload(client, scope)
+
+    def _discard_downloads(self, entries: list[dict]) -> None:
+        """Withdraw jobs that the current account and catalog no longer offer in this revision."""
+        from hashpass.cli import runnable  # noqa: PLC0415
+        scope = self._download_scope()
+        offered = {(e["ref"], int(e.get("n") or 0), e.get("digest") or "") for e in entries if runnable(e)}
+        with self._wake, self._dl_lock:
+            for ref, row in list(self._jobs.items()):
+                job = row.download
+                if job and (job.scope != scope or (ref, row.n, row.digest) not in offered):
+                    job.cancelled = True
+                    del self._jobs[ref]
+            self._pending[:] = [row for row in self._pending if self._jobs.get(row.ref) is row]
+
     def _enqueue(self, row: TaskRow, *, first: bool = False) -> None:
         """Queue a task for background download (one task at a time); `first` jumps the queue."""
         with self._wake:
+            row.download = self._capture_download()
             if row in self._pending:
                 self._pending.remove(row)
             if first:
@@ -779,8 +888,11 @@ class PoolTUI(App):
             except Exception as exc:                       # noqa: BLE001
                 row.state, failed = "ошибка", exc
             with self._dl_lock:
-                self._jobs.pop(row.ref, None)
                 self._active = None
+                if self._jobs.get(row.ref) is not row:
+                    self._dirty = True
+                    continue
+                del self._jobs[row.ref]
                 if row.state == "готово":
                     self._notes.append(f"{row.ref}: загружено — Enter, чтобы запустить")
                 else:
@@ -804,19 +916,32 @@ class PoolTUI(App):
             self._dirty = True
 
     def _download_row(self, row: TaskRow) -> None:
-        """
-        Pull the row's image closure + the base + its task bundle; set `row.state` at the end.
-
-        The base goes in the same parallel batch, so starting the task afterwards does not
-        stall on a big base download in the console.
-        """
+        """Install the effective image and matching grader before switching the local tag."""
         from hashpass.cli import base_ref, task_dir  # noqa: PLC0415
-        refs = [row.ref]
-        with contextlib.suppress(Exception):               # no base on the pool -> task alone
-            if self.client.image_digest(base_ref()) is not None:
-                refs.append(base_ref())
-        self.client.pull_many(refs, self.store, workers=_DOWN_WORKERS, refresh=True,
-                              progress=self._on_layer)
+
+        job = row.download or self._capture_download()
+
+        def check_current() -> None:
+            if job.cancelled or job.scope != self._download_scope():
+                msg = "загрузка отменена после изменения каталога или аккаунта"
+                raise RuntimeError(msg)
+
+        def install_grader(targets: dict[str, str]) -> None:
+            check_current()
+            target = targets[row.ref]
+            if row.n and target != f"{row.ref}_v{row.n}":
+                msg = f"{row.ref}: версия в каталоге изменилась; обновите список"
+                raise ValueError(msg)
+            tdir = task_dir(target, self.store)
+            if not tdir.is_dir() or (row.digest and task_digest(tdir) != row.digest):
+                self._on_layer(_TASK_LAYER, 0, None)
+                job.client.pull_task(target, tdir, token=job.scope[2], expected_digest=row.digest)
+                check_current()
+
+        check_current()
+        default = base_ref()
+        job.client.pull_many([row.ref], self.store, workers=_DOWN_WORKERS, refresh=True,
+                             progress=self._on_layer, fallback_base=default, before_alias=install_grader)
         with self._dl_lock:
             for bar in self._layers.values():
                 bar.state = "готово"
@@ -824,12 +949,8 @@ class PoolTUI(App):
         if not self.store.exists(row.ref):
             row.state = "ошибка"
             return
-        tdir = task_dir(row.ref, self.store)
-        if not tdir.exists() or task_digest(tdir) != row.digest:
-            self._on_layer(_TASK_LAYER, 0, None)
-            self.client.pull_task(row.ref, tdir, token=self.token)
-            with self._dl_lock:
-                self._layers[_TASK_LAYER].state = "готово"
+        completed = [row.ref] if self.store.get(row.ref).base else [row.ref, default]
+        course_cache.prune_completed(self.store, completed)
         row.progress = 1.0
         row.state = "готово"
 
@@ -1100,25 +1221,34 @@ class PoolTUI(App):
             self._flash(f"{row.ref} — следующим в загрузке")
             return
         if row.state == "обновление":   # an older copy is here: download the new one or run this
-            def _chosen(yes: bool | None) -> None:  # noqa: FBT001
-                if yes:
-                    self._enqueue(row, first=True)
-                    self._flash(f"Загружаю новую версию {row.ref} в фоне")
-                else:
-                    self._run_row(row, update=False)
-            self.push_screen(ConfirmScreen(
-                f"У [b]{escape(row.ref)}[/] есть версия {row.n}. Скачать?\n"
-                "[dim]нет — пройти уже загруженную (зачёт за неё тоже засчитывается)[/]"), _chosen)
+            self._ask_row_update(row)
             return
         if row.state != "готово":   # ожидает / ошибка -> download in the background, UI stays live
-            self._enqueue(row, first=True)
-            self._flash(f"Загружаю {row.ref} в фоне — можно выбирать другие задания")
+            if self._online:
+                self._enqueue(row, first=True)
+                self._flash(f"Загружаю {row.ref} в фоне — можно выбирать другие задания")
+            else:
+                self._flash("Для загрузки этого задания нужна связь с пулом")
             return
         self._run_row(row)
 
+    def _ask_row_update(self, row: TaskRow) -> None:
+        """Offer the downloaded or updated revision while the same course row remains selected."""
+        def _chosen(yes: bool | None) -> None:  # noqa: FBT001
+            if not any(current is row for current in self.rows):
+                return
+            if yes:
+                self._enqueue(row, first=True)
+                self._flash(f"Загружаю новую версию {row.ref} в фоне")
+            else:
+                self._run_row(row, update=False)
+        self.push_screen(ConfirmScreen(
+            f"У [b]{escape(row.ref)}[/] есть версия {row.n}. Скачать?\n"
+            "[dim]нет — пройти уже загруженную (зачёт за неё тоже засчитывается)[/]"), _chosen)
+
     def _run_row(self, row: TaskRow, *, update: bool = True) -> None:
         """Run a downloaded task in the real terminal; `update` off -- the copy here, as it is."""
-        from hashpass.cli import Io, _now_iso, cmd_pool_run  # noqa: PLC0415
+        from hashpass.cli import Io, _now_iso, _run_pool_task, cmd_pool_run  # noqa: PLC0415
         # The run happens inside suspend(), where the real terminal is visible: messages go to
         # sys.stdout so the student sees «пул недоступен …» / «собираю локально» before a long
         # local base build (a silent Io hid them). `write` looks sys.stdout up per call --
@@ -1130,9 +1260,15 @@ class PoolTUI(App):
                 clock=_now_iso)
         with self.suspend(), self.downloads_paused():
             self._task_frame_start(row)
-            cmd_pool_run(self.env, row.ref, io, update=update)
+            if self._online:
+                cmd_pool_run(self.env, row.ref, io, update=update)
+            else:
+                _run_pool_task(self.env, self.url, self.user, self.token, row.ref, io, cached_only=True)
         # Textual's alt-screen buffer resumes on __exit__ — TUI is instantly back
-        self._reload_catalog()
+        if self._online:
+            self._reload_catalog()
+        else:
+            self._start_session()
 
     @staticmethod
     def _task_frame_start(row: TaskRow) -> None:
@@ -1149,7 +1285,10 @@ class PoolTUI(App):
 
     def action_refresh(self) -> None:
         """r: reload the catalog; tasks not downloaded yet join the background queue."""
-        self._reload_catalog()
+        if self._online:
+            self._reload_catalog()
+        else:
+            self._check_connection()
 
     def action_resync(self) -> None:
         """s: re-submit tasks solved locally but not credited on the server."""

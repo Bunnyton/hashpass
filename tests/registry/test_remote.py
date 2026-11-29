@@ -328,3 +328,144 @@ def test_a_pulled_revision_runs_on_the_newest_base(registry, tmp_path):
     layer = cli.ensure_base_image(env, dest, pool=reader, for_ref=ref)
     assert layer == dest.get("bunnyton/debian:trixie_v2").layer
     assert (layer / "marker.txt").read_text(encoding="utf-8") == "BASE2"
+
+
+@pytest.mark.tier2
+def test_repull_updates_cached_base_without_downloading_a_second_base(registry, tmp_path):
+    registry.users.add("bob", "pw-correct", role="admin")
+    local = ImageStore(tmp_path / "local")
+    special = _seed(local, tmp_path, "bob/base", (), "base1")
+    default = _seed(local, tmp_path, "bob/default", (), "fallback")
+    app = _seed(local, tmp_path, "bob/lab", (), "task")
+    client = RemoteRegistry(registry.base_url, cache=CredentialCache(tmp_path / "creds"))
+    client.login("bob", "pw-correct")
+    client.push(local, special)
+    client.push(local, default)
+    client.push(local, app, base=special)
+    dest = ImageStore(tmp_path / "dest")
+    client.pull(app, dest)
+    _seed(local, tmp_path, "bob/base", (), "base2")
+    client.push(local, special, force=True)
+    fetched = client.pull_many([app], dest, refresh=True, fallback_base=default)
+    assert fetched == ["bob/base:1_v2"]
+    assert dest.get(app).base == "bob/base:1_v2"
+    assert not dest.exists(default)
+    dest.prune_revisions([app])
+    assert dest.list() == ["bob/base:1_v2", "bob/lab:1_v1"]
+
+
+@pytest.mark.tier2
+def test_failed_grader_keeps_previous_alias_and_retry_reclaims_its_revision(registry, tmp_path):
+    client, ref = _push_seeded(registry, tmp_path, "app", "old")
+    store = ImageStore(tmp_path / "dest")
+    client.pull_many([ref], store)
+    _push_seeded(registry, tmp_path, "app", "new")
+
+    def failed(targets) -> None:
+        assert targets[ref] == "app:1_v2"
+        msg = "grader unavailable"
+        raise OSError(msg)
+
+    with pytest.raises(OSError, match="grader unavailable"):
+        client.pull_many([ref], store, before_alias=failed)
+    assert store.get(ref).version == "1_v1"
+    assert store.exists("app:1_v1")
+    client.pull_many([ref], store)
+    store.prune_revisions([ref])
+    assert store.list() == ["app:1_v2"]
+
+
+@pytest.mark.tier2
+def test_requested_revision_survives_newer_tag_download(registry, tmp_path):
+    client, ref = _push_seeded(registry, tmp_path, "app", "old")
+    store = ImageStore(tmp_path / "dest")
+    client.pull_many([ref], store)
+    client.pull("app:1_v1", store)
+    _push_seeded(registry, tmp_path, "app", "new")
+    client.pull_many([ref], store)
+    store.prune_revisions([ref])
+    assert store.list() == ["app:1_v1", "app:1_v2"]
+
+
+@pytest.mark.tier2
+def test_downloaded_row_replaces_previous_copy_only_with_its_course_grader(registry, tmp_path):
+    from hashpass.taskdigest import task_digest  # noqa: PLC0415
+    from hashpass.tui import PoolTUI, TaskRow  # noqa: PLC0415
+    from tests.registry.test_push_commit import _Pool  # noqa: PLC0415
+    from tests.test_tui import _env  # noqa: PLC0415
+
+    pool = _Pool(registry, tmp_path)
+    pool.push("bob/lab", "1", image="first", task="grader 1")
+    app = PoolTUI(_env(tmp_path), pool.url, "bob", pool.tok["bob"])
+    ref = "bob/lab:1"
+    row = TaskRow(ref=ref, number=1, block="b", available=True,
+                  digest=task_digest(registry.store.get(f"{ref}_v1").layer.parent / "task"))
+    app._download_row(row)  # noqa: SLF001
+    pool.push("bob/lab", "1", image="second", task="grader 2")
+    with pytest.raises(ValueError, match="проверки"):
+        app._download_row(row)  # noqa: SLF001  (catalog still names the previous grader)
+    assert app.store.alias_of(ref) == f"{ref}_v1"
+    row.digest = task_digest(registry.store.get(f"{ref}_v2").layer.parent / "task")
+    app._download_row(row)  # noqa: SLF001
+    assert row.state == "готово"
+    assert app.store.list() == [f"{ref}_v2"]
+
+
+@pytest.mark.tier2
+def test_closure_updates_previous_default_alias_without_pulling_its_tag_twice(registry, tmp_path):
+    registry.users.add("bob", "pw-correct", role="admin")
+    local = ImageStore(tmp_path / "local")
+    base = _seed(local, tmp_path, "bob/base", (), "base1")
+    task = _seed(local, tmp_path, "bob/lab", (), "lab")
+    client = RemoteRegistry(registry.base_url, cache=CredentialCache(tmp_path / "creds"))
+    client.login("bob", "pw-correct")
+    client.push(local, base)
+    client.push(local, task, base=base)
+    dest = ImageStore(tmp_path / "dest")
+    client.pull_many([task, base], dest)
+    _seed(local, tmp_path, "bob/base", (), "base2")
+    client.push(local, base, force=True)
+    assert client.pull_many([task], dest, fallback_base=base) == ["bob/base:1_v2"]
+    assert dest.alias_of(base) == "bob/base:1_v2"
+    dest.prune_revisions([task, base])
+    assert dest.list() == ["bob/base:1_v2", "bob/lab:1_v1"]
+
+
+@pytest.mark.tier2
+def test_default_base_connection_failure_keeps_old_task_tag(registry, tmp_path, monkeypatch):
+    client, ref = _push_seeded(registry, tmp_path, "app", "old")
+    dest = ImageStore(tmp_path / "dest")
+    client.pull_many([ref], dest)
+    _push_seeded(registry, tmp_path, "app", "new")
+
+    def disconnected(_ref) -> None:
+        raise ConnectionError
+
+    monkeypatch.setattr(client, "has_image", disconnected)
+    with pytest.raises(ConnectionError):
+        client.pull_many([ref], dest, fallback_base="base:1")
+    assert dest.get(ref).version == "1_v1"
+
+
+@pytest.mark.tier2
+def test_course_switch_during_download_keeps_installed_alias(registry, tmp_path, monkeypatch):
+    from hashpass.tui import PoolTUI, TaskRow  # noqa: PLC0415
+    from tests.registry.test_push_commit import _Pool  # noqa: PLC0415
+    from tests.test_tui import _env  # noqa: PLC0415
+
+    pool = _Pool(registry, tmp_path)
+    pool.push("bob/lab", "1", image="first", task="grader 1")
+    app = PoolTUI(_env(tmp_path), pool.url, "bob", pool.tok["bob"])
+    row = TaskRow(ref="bob/lab:1", number=1, block="b", available=True, digest="")
+    app._download_row(row)  # noqa: SLF001
+    pool.push("bob/lab", "1", image="new", task="grader 2")
+    app._enqueue(row)  # noqa: SLF001
+
+    def switch_course(_ref, _done, _total) -> None:
+        from hashpass import my_courses  # noqa: PLC0415
+        my_courses.choose(app.env.root, pool.url, "another/course")
+
+    monkeypatch.setattr(app, "_on_layer", switch_course)
+    with pytest.raises(RuntimeError, match="отменена"):
+        app._download_row(row)  # noqa: SLF001
+    assert app.store.alias_of(row.ref) == "bob/lab:1_v1"

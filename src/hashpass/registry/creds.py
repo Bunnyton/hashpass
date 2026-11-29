@@ -35,6 +35,11 @@ class CredentialCache:
             return None
         return token
 
+    def last_token(self, registry: str) -> str | None:
+        """Identify a previously signed-in local user even after their server session expires."""
+        token = self._load().get(registry, {}).get("token")
+        return token if isinstance(token, str) else None
+
     def forget(self, registry: str) -> None:
         """Drop the cached token for registry (used when the server signals it is invalid)."""
         data = self._load()
