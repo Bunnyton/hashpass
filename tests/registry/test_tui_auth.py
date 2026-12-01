@@ -4,7 +4,7 @@ import asyncio
 import pytest
 from textual.widgets import Input, Static
 
-from hashpass import account
+from hashpass import account, cli
 from hashpass.attempts import save_solution
 from hashpass.auth_screens import LoginScreen, RegisterScreen
 from hashpass.cli import Home
@@ -13,8 +13,8 @@ from hashpass.viewer import SolutionViewer
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
-    monkeypatch.delenv("HASHPASS_POOL", raising=False)
+def env(tmp_path, monkeypatch, registry):
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     return Home(tmp_path / "home")
 
 

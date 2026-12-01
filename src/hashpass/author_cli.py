@@ -8,8 +8,7 @@ import argparse
 import sys
 
 from hashpass import cli
-
-POOL_HELP = "адрес пула (по умолчанию — сохранённый)"
+from hashpass.pool import POOL_URL
 
 
 def add_author_commands(sub: argparse._SubParsersAction) -> None:  # noqa: PLR0915  (one line per option)
@@ -23,7 +22,7 @@ def add_author_commands(sub: argparse._SubParsersAction) -> None:  # noqa: PLR09
     p_push = sub.add_parser("push", help="отправить новую версию образа/задания на пул "
                                          "(без прав на чужой образ — предложение владельцу)")
     p_push.add_argument("ref", help="образ/задание, или `base` — базовый образ этого runtime")
-    p_push.add_argument("registry", nargs="?", help=POOL_HELP)
+    p_push.add_argument("registry", nargs="?", help=argparse.SUPPRESS)
     p_push.add_argument("-m", "--message", default="", help="что поменялось в этой версии")
     p_push.add_argument("--task", action="store_true", help=argparse.SUPPRESS)   # no longer needed: ignored
     p_push.add_argument("--block", help=argparse.SUPPRESS)
@@ -37,27 +36,27 @@ def add_author_commands(sub: argparse._SubParsersAction) -> None:  # noqa: PLR09
     p_clone = sub.add_parser("clone", help="скачать файлы задания с пула в папку — чтобы править")
     p_clone.add_argument("ref", help="задание на пуле, например alice/lab:1")
     p_clone.add_argument("dest", nargs="?", help="куда (по умолчанию ./<имя задания>)")
-    p_clone.add_argument("--registry", help=POOL_HELP)
+    p_clone.add_argument("--registry", help=argparse.SUPPRESS)
     p_source = sub.add_parser("source", help=argparse.SUPPRESS)      # the old name of `clone`
     p_source.add_argument("ref")
     p_source.add_argument("dest", nargs="?")
-    p_source.add_argument("--registry")
+    p_source.add_argument("--registry", help=argparse.SUPPRESS)
     # tags, forks, removing a version, visibility, people -- on the image's web page now
     p_tag = sub.add_parser("tag", help=argparse.SUPPRESS)
     p_tag.add_argument("src", help="версия x:1_v3 или тег x:1 (= последняя)")
     p_tag.add_argument("to", help="новый тег, например stable")
-    p_tag.add_argument("--registry", help=POOL_HELP)
+    p_tag.add_argument("--registry", help=argparse.SUPPRESS)
     p_rm = sub.add_parser("rm", help=argparse.SUPPRESS)                # --local still removes a copy here
     p_rm.add_argument("ref")
     p_rm.add_argument("--local", action="store_true", help="удалить только с этой машины")
-    p_rm.add_argument("--registry", help=POOL_HELP)
+    p_rm.add_argument("--registry", help=argparse.SUPPRESS)
     p_fork = sub.add_parser("fork", help=argparse.SUPPRESS)
     p_fork.add_argument("src", help="версия или тег, например alice/lab:1")
     p_fork.add_argument("name", nargs="?", help="имя форка (по умолчанию — как у исходного)")
-    p_fork.add_argument("--registry", help=POOL_HELP)
+    p_fork.add_argument("--registry", help=argparse.SUPPRESS)
     sub.add_parser("images", help=argparse.SUPPRESS)                 # `hashpass search` / `/` in hashpass
     p_remote = sub.add_parser("remote", help=argparse.SUPPRESS)
-    p_remote.add_argument("registry", nargs="?", help=POOL_HELP)
+    p_remote.add_argument("registry", nargs="?", help=argparse.SUPPRESS)
     p_serve = sub.add_parser("serve", help="запустить пул (реестр + веб)")
     p_serve.add_argument("--host", help="адрес привязки (по умолчанию 127.0.0.1 или $HASHPASS_REGISTRY; "
                                         "0.0.0.0 — открыть пул в сеть)")
@@ -76,7 +75,7 @@ def add_author_commands(sub: argparse._SubParsersAction) -> None:  # noqa: PLR09
     p_cat = sub.add_parser("catalog", help=argparse.SUPPRESS)        # a pool not on courses only
     p_cat.add_argument("action", choices=["layout"])
     p_cat.add_argument("specs", nargs="+")
-    p_cat.add_argument("--registry")
+    p_cat.add_argument("--registry", help=argparse.SUPPRESS)
 
 
 def dispatch_author(env: cli.Home, args: argparse.Namespace) -> int | None:  # noqa: PLR0911, PLR0912, C901
@@ -89,25 +88,25 @@ def dispatch_author(env: cli.Home, args: argparse.Namespace) -> int | None:  # n
         return cli.build_targets(env, args.taskfile, args.tag, args.arch)
     if command == "push":
         if args.ref == "base":
-            return cli.cmd_push_base(env, args.registry, force=args.force)
+            return cli.cmd_push_base(env, force=args.force)
         _say_no_more_flags(args)
-        return cli.cmd_push(env, args.ref, args.registry, force=args.force, message=args.message,
+        return cli.cmd_push(env, args.ref, force=args.force, message=args.message,
                             visibility=args.visibility)
     if command in ("clone", "source"):
-        return cli.cmd_source(env, args.ref, args.dest, args.registry)
+        return cli.cmd_source(env, args.ref, args.dest)
     if command == "serve":
         return cli.cmd_serve(env, args.host, args.port, certfile=args.tls_cert, keyfile=args.tls_key,
                              self_signed=args.tls_self_signed, reset_admin=args.reset_admin)
     if command == "remote":
-        return cli.cmd_remote_images(env, args.registry)
+        return cli.cmd_remote_images(env)
     if command == "catalog":
-        return cli.cmd_catalog_layout(env, args.specs, args.registry)
+        return cli.cmd_catalog_layout(env, args.specs)
     if command == "images":
         return cli.cmd_images(env)
     if command == "rm" and args.local:
-        return cli.cmd_rm(env, args.ref, args.registry, local=True)
+        return cli.cmd_rm(env, args.ref, local=True)
     if command in ("tag", "fork", "rm"):
-        return _on_the_web(env, command, args)
+        return _on_the_web(command, args)
     if command == "course":
         return _course(env, args.words)
     if command == "migrate-courses":
@@ -115,18 +114,17 @@ def dispatch_author(env: cli.Home, args: argparse.Namespace) -> int | None:  # n
     return None
 
 
-def _on_the_web(env: cli.Home, command: str, args: argparse.Namespace) -> int:
+def _on_the_web(command: str, args: argparse.Namespace) -> int:
     """
     Point a tag / fork / removal of a pool version to the web page doing it (user 2026-10-23).
 
     The client builds and pushes; the rest of the work with an image is on its page.
     """
     ref = args.src if command in ("tag", "fork") else args.ref
-    url = (args.registry or cli._pool_url(env) or "<адрес пула>").rstrip("/")   # noqa: SLF001
     if command == "rm":
-        page, what = f"{url}/web/versions/{ref.partition(':')[0]}", "удалить версию"
+        page, what = f"{POOL_URL}/web/versions/{ref.partition(':')[0]}", "удалить версию"
     else:
-        page, what = f"{url}/web/image/{ref}", {"tag": "навесить тег", "fork": "форкнуть"}[command]
+        page, what = f"{POOL_URL}/web/image/{ref}", {"tag": "навесить тег", "fork": "форкнуть"}[command]
     sys.stdout.write(f"{what} — теперь на странице образа в вебе:\n  {page}\n"
                      "\x1b[2mв терминале остались build и push (и clone, pull, run)\x1b[0m\n")
     return 1

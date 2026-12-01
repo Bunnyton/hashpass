@@ -7,7 +7,7 @@
 #      hashpass course <курс> block <блок> add <ref>…          — задания в блок.
 # Обе ходят в один API пула — тот же, что страница курса в браузере.
 #
-# Требования: hashpass login выполнен (токен закэширован), адрес пула — в HASHPASS_POOL
+# Требования: hashpass login выполнен (токен закэширован), пул — https://hashpass.pro
 # или ~/.hashpass/pool.json. Сборка идёт в nspawn (scoped sudo).
 #
 # Использование:

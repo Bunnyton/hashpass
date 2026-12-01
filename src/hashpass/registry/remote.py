@@ -22,10 +22,11 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
 from time import time
-from typing import BinaryIO
+from typing import BinaryIO, override
 
 from hashpass.architecture import SUPPORTED_ARCHES, current_arch
 from hashpass.imagestore.store import ImageStore, registry_key
+from hashpass.pool import POOL_URL
 from hashpass.registry.blob import (
     inspect_image_blob,
     pack_image_to_file,
@@ -63,6 +64,16 @@ def _build_opener(*, insecure: bool = False) -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(*handlers)
 
 
+class _PublicRedirect(urllib.request.HTTPRedirectHandler):
+    @override
+    def redirect_request(self, req, fp, code, msg, headers, newurl) -> urllib.request.Request | None:
+        target = urllib.parse.urlsplit(newurl)
+        if target.scheme != "https" or target.netloc != urllib.parse.urlsplit(POOL_URL).netloc:
+            raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_PUBLIC = urllib.request.build_opener(urllib.request.ProxyHandler({}), _PublicRedirect())
 _DIRECT = _build_opener()
 _DIRECT_INSECURE = _build_opener(insecure=True)   # retried opener that trusts a self-signed pool
 
@@ -203,6 +214,9 @@ class RemoteRegistry:
                 done += len(chunk)
                 on_bytes(done, total)
             return b"", headers
+        if self.base_url == POOL_URL:
+            with _PUBLIC.open(req, timeout=_TIMEOUT) as resp:
+                return _drain(resp)
         try:
             with _DIRECT.open(req, timeout=_TIMEOUT) as resp:
                 return _drain(resp)

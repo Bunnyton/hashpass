@@ -29,10 +29,10 @@ hashpass — платформа для интерактивных заданий
 
 1. Установка — одна команда (её же показывает главная страница пула):
    ```bash
-   curl -fsSL https://<адрес-пула>/install.sh | bash
+   curl -fsSL https://hashpass.pro/install.sh | bash
    ```
    Скрипт устанавливает Python 3.13, git, systemd-nspawn и `hashpass` на Debian/Ubuntu,
-   Arch или Fedora и запоминает адрес пула. Клиент выбирает образ Debian и задание для
+   Arch или Fedora. Клиент подключается к пулу `https://hashpass.pro`. Клиент выбирает образ Debian и задание для
    архитектуры Linux-хоста. При первом запуске студент регистрируется или входит в аккаунт.
 2. `hashpass` без аргументов — полноэкранный TUI (Textual): слева блоки/задания, справа карточка,
    задания подтягиваются параллельно в фоне (состояние на каждом: ожидает / грузится / готово),
@@ -85,20 +85,7 @@ hashpass push <логин>/showcase:1 --task 1 --title "Первое задан�
 - Студент — с сайта пула (см. выше). Данные и кэш в `~/.hashpass`.
 - Автор — `make install` (ставит обе команды и активирует `hashpass`); `make uninstall` — удалить.
 - Без установки: `python3 -m hashpass <команда>`. Старое имя `hashengine` — псевдоним `hashpass`.
-- Без сети — один файл `hashpass-offline-x86_64.run` ([последний релиз](https://github.com/Bunnyton/hashpass/releases/latest/download/hashpass-offline-x86_64.run);
-  пул отдаёт его по ссылке `/offline` на главной странице). Скачать на машине с интернетом,
-  перенести и запустить `bash hashpass-offline-x86_64.run` от пользователя, который будет решать
-  задания. Внутри всё нужное:
-  - свой Python 3.13 и hashpass с зависимостями;
-  - копия пула (задания, курсы, каталог; без аккаунтов и прогресса). hashpass сам поднимает её
-    на `127.0.0.1:47080` при каждом запуске;
-  - для систем без `systemd-container` или `rsync`: `systemd-nspawn`, `machinectl`, `machined`
-    и `rsync` со своими библиотеками (ставятся в `/opt/hashpass-sys`).
-
-  Нужны x86_64, systemd и sudo. Собирается на Debian 13 командой `scripts/offline/build.sh`
-  (`--pool-data <каталог данных пула>`, иначе копия читается с прод-пула по ssh).
-  Пул раздаёт свой экземпляр из `<registry>/offline/hashpass-offline-x86_64.run`, а без него
-  отправляет на релиз GitHub.
+- Для входа, загрузки заданий и синхронизации нужен доступ к `https://hashpass.pro`.
 
 ## Дальше
 

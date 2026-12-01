@@ -38,6 +38,7 @@ from hashpass.auth_screens import LoginScreen
 from hashpass.course_cli import JOIN_COMMENT_QUESTION, origin_said
 from hashpass.course_screen import LINK_PREFIX, AskScreen, CoursePicker
 from hashpass.imagestore.store import ImageStore, registry_key
+from hashpass.pool import LEGACY_POOL_HOSTS, POOL_URL
 from hashpass.registry.remote import PoolUnavailableError, RemoteRegistry
 from hashpass.taskdigest import task_digest
 from hashpass.treekeys import VIM_BINDINGS, vim_walk
@@ -593,9 +594,8 @@ class PoolTUI(App):
             except ValueError as exc:
                 self.notify(str(exc), severity="warning", timeout=6)
                 return
-            if registry_key(pool) != registry_key(self.url):
-                self.notify(f"Ссылка ведёт на другой пул ({pool}). Выйдите (q), смените пул: "
-                            f"hashpass login --pool {pool} — и вставьте ссылку снова", timeout=10)
+            if registry_key(pool) not in (registry_key(POOL_URL), *LEGACY_POOL_HOSTS):
+                self.notify(f"Нужна ссылка на курс с {POOL_URL}", timeout=10)
                 return
             self._enter_course(ref, invite)
             return

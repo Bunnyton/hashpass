@@ -249,7 +249,7 @@ class SearchWeb:
             return self.server._html(_env.get_template("_results.html.j2").render(**ctx))  # noqa: SLF001
         html = _env.get_template("explore.html.j2").render(
             title="hashpass — задания по Linux" if not q else f"{q} — поиск — hashpass", nav=True,
-            active="/", url=pool, flags="-fsSLk" if pool.startswith("https://") else "-fsSL",
+            active="/", url=pool, flags="-fsSL",
             **ctx)
         return self.server._html(html)               # noqa: SLF001
 

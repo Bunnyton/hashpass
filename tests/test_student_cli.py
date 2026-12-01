@@ -34,26 +34,24 @@ def test_run_calls_pool_run(monkeypatch):
 def test_register_login_pull_dispatch(monkeypatch):
     calls = []
     monkeypatch.setattr(student_cli.cli, "cmd_register",
-                        lambda _env, pool: calls.append(("reg", pool)) or 0)
+                        lambda _env, pool=None: calls.append(("reg", pool)) or 0)
     monkeypatch.setattr(student_cli.cli, "cmd_pool_login",
-                        lambda _env, pool: calls.append(("login", pool)) or 0)
+                        lambda _env, pool=None: calls.append(("login", pool)) or 0)
     monkeypatch.setattr(student_cli.cli, "cmd_pool_pull",
                         lambda _env: calls.append(("pull",)) or 0)
     assert student_cli.main(["register", "--pool", "http://p"]) == 0
     assert student_cli.main(["login"]) == 0
     assert student_cli.main(["pull"]) == 0
-    assert calls == [("reg", "http://p"), ("login", None), ("pull",)]
+    assert calls == [("reg", None), ("login", None), ("pull",)]
 
 
 @pytest.mark.tier1
 @pytest.mark.usefixtures("fake_env")
 def test_config_pool_dispatch(monkeypatch):
-    calls = []
-    monkeypatch.setattr(student_cli.cli, "cmd_config_pool",
-                        lambda _env, url: calls.append(url) or 0)
-    assert student_cli.main(["config", "pool", "1.2.3.4:8080"]) == 0
-    assert student_cli.main(["config", "pool"]) == 0          # no URL -> show current
-    assert calls == ["1.2.3.4:8080", None]
+    monkeypatch.setattr(student_cli.cli, "cmd_config_pool", lambda _env: 0)
+    assert student_cli.main(["config", "pool"]) == 0
+    with pytest.raises(SystemExit):
+        student_cli.main(["config", "pool", "1.2.3.4:8080"])
 
 
 @pytest.mark.tier1
@@ -61,10 +59,10 @@ def test_config_pool_dispatch(monkeypatch):
 def test_logout_dispatch(monkeypatch):
     calls = []
     monkeypatch.setattr(student_cli.cli, "cmd_logout",
-                        lambda _env, pool: calls.append(pool) or 0)
+                        lambda _env, pool=None: calls.append(pool) or 0)
     assert student_cli.main(["logout", "--pool", "http://p"]) == 0
     assert student_cli.main(["logout"]) == 0
-    assert calls == ["http://p", None]
+    assert calls == [None, None]
 
 
 @pytest.mark.tier1

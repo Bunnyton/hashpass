@@ -169,7 +169,7 @@ class CourseWeb:
         joined = user is not None and course.id in api.enrollments.of(user)
         return self.server._html(render_course(  # noqa: SLF001
             view, may=may, signed_in=user, link=link, invite_link=invite_link, pool=pool,
-            curl_flags="-fsSLk" if pool.startswith("https://") else "-fsSL",
+            curl_flags="-fsSL",
             invite=request.args.get("invite", ""), students=students, waiting=waiting, joined=joined, givable=givable,
             copy=self.server.copy_api.page(course, user),
             api=f"/courses/{course.ref}", next_url=quote(request.full_path.rstrip("?"), safe="")))

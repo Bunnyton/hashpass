@@ -8,7 +8,7 @@ from http import HTTPStatus
 from http.client import IncompleteRead
 from pathlib import Path
 
-from hashpass.architecture import current_arch
+from hashpass.architecture import SUPPORTED_ARCHES, current_arch
 from hashpass.imagestore.store import ImageStore, _write_json_atomic, registry_key
 from hashpass.registry.remote import PoolUnavailableError, RemoteRegistry
 from hashpass.taskdigest import task_digest
@@ -43,6 +43,25 @@ def unavailable(exc: Exception) -> bool:
     return isinstance(exc, (PoolUnavailableError, urllib.error.URLError, ConnectionError, TimeoutError, IncompleteRead))
 
 
+def _catalog_path(root: Path, url: str, user: str, course: str | None, arch: str) -> Path:
+    scope = [registry_key(url), user, course]
+    key = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    return root / "catalog-cache" / arch / f"{key}.json"
+
+
+def move_pool(root: Path, previous: str, current: str, user: str, course: str | None) -> None:
+    """Copy the last authorized catalog to the new origin when it has no catalog yet."""
+    for arch in SUPPORTED_ARCHES:
+        source = _catalog_path(root, previous, user, course, arch)
+        target = _catalog_path(root, current, user, course, arch)
+        if source != target and source.is_file() and not target.exists():
+            try:
+                snapshot = json.loads(source.read_text(encoding="utf-8"))
+                _write_json_atomic(target, snapshot)
+            except (OSError, ValueError):
+                continue
+
+
 @dataclass
 class CourseCatalog:
     """The catalog last seen by one signed-in student on this machine."""
@@ -53,9 +72,7 @@ class CourseCatalog:
 
     @cached_property
     def path(self) -> Path:
-        scope = [registry_key(self.url), self.user, RemoteRegistry(self.url).course]
-        key = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
-        return self.root / "catalog-cache" / current_arch() / f"{key}.json"
+        return _catalog_path(self.root, self.url, self.user, RemoteRegistry(self.url).course, current_arch())
 
     def cached(self) -> list[dict] | None:
         try:

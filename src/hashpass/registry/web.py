@@ -320,8 +320,6 @@ case ":$PATH:" in
   *) echo "Команды установлены в $BIN; этот каталог добавлен в PATH."
      echo "В уже открытом терминале выполните:  $RC_HINT   (или откройте новый терминал)" ;;
 esac
-mkdir -p "$HOME/.hashpass"
-printf '{"url": "%s", "user": ""}\\n' "$POOL" > "$HOME/.hashpass/pool.json"
 __EXTRA__
 echo "Готово. __NEXT__"
 """
@@ -337,7 +335,7 @@ def _install_script(pool_url: str, *, role: str, nxt: str, extra: str = ":") -> 
 
 
 def render_install_script(pool_url: str) -> str:
-    """Return the student install script (installs `hashpass`, seeds the pool URL)."""
+    """Return the student install script for the public pool."""
     return _install_script(pool_url, role="student",
                            nxt="Запустите:  hashpass   (без sudo — пароль sudo он спросит сам)")
 
@@ -353,11 +351,8 @@ _PW_HINT = "Не короче 8 символов, минимум одна бук
 def render_front(pool_url: str) -> str:
     """Public front page: what the pool is + the one install command."""
     url = pool_url.rstrip("/")
-    # A self-signed HTTPS pool needs curl -k to fetch the installer (the pip step uses GitHub's
-    # real cert, so it is unaffected); a plain-http pool does not.
-    flags = "-fsSLk" if pool_url.startswith("https://") else "-fsSL"
     return _env.get_template("front.html.j2").render(
-        title="hashpass", nav=False, active="", url=url, flags=flags)
+        title="hashpass", nav=False, active="", url=url, flags="-fsSL")
 
 
 def render_login(error: str = "", *, signed_in: str = "", role: str = "", next_url: str = "",  # noqa: PLR0913
