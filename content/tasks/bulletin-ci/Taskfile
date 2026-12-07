@@ -79,3 +79,5 @@ stage
   accept output "test_contract[.]py::.* PASSED"
   check exec compare run=fixed
   on pass say "Исправление прошло те же две проверки, и убрать вторую из коммита уже нельзя."
+
+exec finale

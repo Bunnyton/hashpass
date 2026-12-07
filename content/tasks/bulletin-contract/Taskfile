@@ -31,3 +31,5 @@ stage
   accept cmd "python3" ok
   check exec contract-check mode=fixed
   on pass say "Дежурный сохранил нужную запись, а состав публичного ответа теперь определяет владелец страницы."
+
+exec finale
