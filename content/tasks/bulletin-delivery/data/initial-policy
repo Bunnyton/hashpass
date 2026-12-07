@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+semgrep scan --config /home/student/rules/logging.yml --error .
+gitleaks dir --config /home/student/rules/gitleaks.toml --redact --verbose .

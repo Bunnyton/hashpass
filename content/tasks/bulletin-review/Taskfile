@@ -1,0 +1,57 @@
+image bulletin-review:1
+from bunnyton/devsecops-lab4-base:upstream-2_v1
+user student
+copy data/project /home/student/bulletin
+run cd /home/student/bulletin && chown -R student:student . && runuser -u student -- git init -q -b main && runuser -u student -- git config user.name Student && runuser -u student -- git config user.email student@lab.invalid && runuser -u student -- git add . && runuser -u student -- git commit -qm 'Publish service and state' && runuser -u student -- git tag review-base
+copy data/candidate.py /home/student/bulletin/status.py
+run cd /home/student/bulletin && runuser -u student -- git commit -qam 'Предложение помощника: упростить карточку и добавить диагностику'
+hidden hp
+settings
+  pager on
+
+say "Письмо дежурного: «На странице статуса контакта нет. Почему его видит поддержка?»"
+read brief.md
+
+stage
+  say "Найди в диагностике предпросмотра из ~/bulletin строку с контактом, которую получит поддержка"
+  solve cd /home/student/bulletin && python3 preview.py >/dev/null
+  accept cmd "python3" ok
+  accept output "Карточка для публикации.*inside-42@example"
+  on pass say "Функция вернула правильный ответ и одновременно передала исходную карточку второму читателю."
+
+stage
+  on enter read rule.md
+  say "Найди отмеченный вызов в status.py с помощью Semgrep и правила ci/logging.yml"
+  solve cd /home/student/bulletin && /opt/lab-venv/bin/semgrep scan --config ci/logging.yml status.py
+  accept cmd "semgrep" ok
+  accept output "review-log-data"
+  accept output "status[.]py"
+  on pass say "Теперь есть место для ревью. Кто прочитает значение аргумента, выясняется из кода и устройства сервиса."
+  on pass apply second
+
+stage
+  say "Скрепка прислала вторую версию: «Исправил по замечанию Semgrep». Прогони то же правило по новой версии status.py"
+  solve cd /home/student/bulletin && /opt/lab-venv/bin/semgrep scan --config ci/logging.yml status.py
+  accept cmd "semgrep" ok
+  accept output "0 findings|No findings"
+  on pass say "Скрепка: «Semgrep молчит. Можно выпускать?»"
+
+stage
+  say "Проверь на учебной карточке, что получит поддержка от этой версии"
+  solve cd /home/student/bulletin && python3 preview.py >/dev/null
+  accept cmd "python3" ok
+  accept output "inside-42@example"
+  hint tries 5 say "Семгрепу видно только текст программы. Чем ты уже проверял, что программа реально выводит?"
+  on pass read blind.md
+
+stage
+  on enter read decision.md
+  say "Исправь status.py: посетитель получает прежний ответ, а поддержка видит сервис и состояние, но не контакт"
+  solve:
+    cd /home/student/bulletin
+    sed -i '/logging\./c\    logging.warning("Опубликовано: %s, %s", record["service"], record["state"])' status.py
+    python3 preview.py
+  check exec verify-review
+  hint tries 5 say "Запусти предпросмотр после правки. Что теперь видит поддержка и хватит ли ей этого, чтобы понять, что опубликовано?"
+  hint tries 10 say "Сравни со строкой из замечания автору: что поддержке для работы достаточно знать?"
+  on pass say "Публичный ответ не изменился, поддержка получила полезное сообщение без контакта."

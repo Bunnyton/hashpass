@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+while read -r old new ref; do
+    test "$ref" = refs/heads/main || continue
+    ln -sfn "/srv/bulletin-releases/$new" "/srv/bulletin-releases/link-$new"
+    mv -Tf "/srv/bulletin-releases/link-$new" /srv/bulletin-releases/current
+done

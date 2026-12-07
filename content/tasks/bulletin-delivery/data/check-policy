@@ -1,0 +1,52 @@
+#!/bin/sh
+# Прогоняем скрипт студента на независимых снимках, не меняя рабочую копию.
+set -eu
+export PATH=/opt/lab-venv/bin:$PATH SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+policy=/home/student/security-check
+git -C /home/student/bulletin archive before-update > "$work/clean.tar"
+
+probe() {
+    label=$1
+    rule=$2
+    desc=$3
+    mkdir "$work/$label"
+    cd "$work/$label"
+    tar -xf "$work/clean.tar"
+    case "$label" in
+        log) printf '\nimport logging\nlogging.info("Карточка: %%s", {"contact": "desk"})\n' >> status.py ;;
+        warn) printf '\nimport logging\nlogging.warning("Карточка: %%s", {"contact": "desk"})\n' >> status.py ;;
+        token) printf 'SHIFT_TOKEN=SHIFT_DEMO_7A2B9C4D8E6F3G5H\n' > channel.example ;;
+    esac
+    rc=0
+    sh "$policy" > "$work/report" 2>&1 || rc=$?
+    if [ "$label" = token ] && grep -Fq 'SHIFT_DEMO_7A2B9C4D8E6F3G5H' "$work/report"; then
+        echo 'В отчёте виден учебный токен.' >&2
+        exit 1
+    fi
+    if [ "$rc" -eq 0 ] && [ -z "$rule" ]; then
+        echo 'Чистый снимок принят'
+    elif [ "$rc" -eq 1 ] && [ -n "$rule" ] && grep -Fq "$rule" "$work/report"; then
+        echo "Снимок отклонён: $rule ($desc)"
+    elif [ "$rc" -eq 0 ]; then
+        echo "Снимок «$desc»: принят, а должен быть отклонён." >&2
+        exit 1
+    elif [ "$rc" -eq 1 ] && [ -n "$rule" ]; then
+        echo "Снимок «$desc»: отклонён, но в отчёте нет имени правила $rule." >&2
+        exit 1
+    elif [ -z "$rule" ]; then
+        echo "Чистый снимок отклонён (код $rc). Отчёт:" >&2
+        cat "$work/report" >&2
+        exit 1
+    else
+        echo "Снимок «$desc»: код выхода $rc." >&2
+        exit 1
+    fi
+}
+probe clean '' 'чистый'
+probe log review-log-data 'logging.info'
+probe token shift-demo-token 'токен'
+if [ -e /usr/local/share/bulletin/probe-warn ]; then
+    probe warn review-log-data 'logging.warning'
+fi

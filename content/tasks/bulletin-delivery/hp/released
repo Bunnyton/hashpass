@@ -1,0 +1,16 @@
+#!/bin/sh
+# Проверяем один коммит в рабочей копии, на сервере и в опубликованном артефакте.
+set -eu
+cd /home/student/bulletin
+g() { runuser -u student -- git "$@"; }
+head=$(g rev-parse HEAD)
+test "$(g --git-dir=/srv/bulletin.git rev-parse main)" = "$head"
+test "$(cat /srv/bulletin-releases/current/revision)" = "$head"
+test "$(g rev-parse HEAD^)" = "$(g rev-parse before-update)"
+g diff --quiet before-update HEAD -- . ':!data/ticket.json'
+g show HEAD:data/ticket.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["state"] == "restored"'
+python3 - <<'PY'
+import json
+from pathlib import Path
+assert json.loads(Path("/srv/bulletin-releases/current/status.json").read_text()) == {"service": "mail", "state": "restored"}
+PY

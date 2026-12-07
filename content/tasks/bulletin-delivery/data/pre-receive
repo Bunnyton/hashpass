@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+export PATH=/opt/lab-venv/bin:$PATH SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+while read -r old new ref; do
+    test "$ref" = refs/heads/main
+    test "$new" != 0000000000000000000000000000000000000000
+    git archive "$new" > "$work/snapshot.tar"
+    mkdir "$work/src"
+    tar -xf "$work/snapshot.tar" -C "$work/src"
+    (
+        cd "$work/src"
+        python3 -m pytest -q
+        sh /home/student/security-check
+        python3 preview.py > "$work/status.json"
+    )
+    # Токен в промежуточном коммите остаётся в истории, даже если следующий его стёр.
+    zero=0000000000000000000000000000000000000000
+    if [ "$old" = "$zero" ]; then range=$new; else range="$old..$new"; fi
+    echo 'Проверка истории отправки:' >&2
+    gitleaks git --config /home/student/rules/gitleaks.toml --redact --verbose --log-opts="$range" . >&2
+    printf '%s\n' "$new" > "$work/revision"
+    # Повторный push того же снимка получает те же файлы.
+    mkdir -p "/srv/bulletin-releases/$new"
+    install -m 644 "$work/status.json" "$work/revision" "/srv/bulletin-releases/$new/"
+done

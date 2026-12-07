@@ -1,0 +1,33 @@
+image bulletin-contract:1
+from bulletin-review:1
+run cd /home/student/bulletin && runuser -u student -- sed -i '/logging.info/d' status.py && runuser -u student -- git commit -qam 'Keep diagnostics private' && runuser -u student -- git tag after-review
+user student
+copy data/test_contract.py /home/student/bulletin/test_contract.py
+run cd /home/student/bulletin && runuser -u student -- git add test_contract.py && runuser -u student -- git commit -qm 'Check public fields against the duty card' && runuser -u student -- git tag public-contract
+hidden hp
+settings
+  pager on
+
+say "Теперь в карточках появятся произвольные внутренние поля. Кто решает, какие из них окажутся на странице?"
+read brief.md
+
+stage
+  say "Добавь в data/ticket.json вымышленное внутреннее поле и покажи в предпросмотре, какая часть карточки ушла посетителю"
+  solve:
+    cd /home/student/bulletin
+    sed -i 's/}$/,"handover":"desk-42"}/' data/ticket.json
+    python3 preview.py
+  accept cmd "python3" ok
+  check exec contract-check mode=exposed
+  on pass say "Имя нового поля выбрал дежурный. Из-за устройства функции он невольно изменил и публичную страницу."
+
+stage
+  on enter read fix.md
+  say "Оставь служебное сведение в карточке и исправь status.py. Покажи ответ посетителю с двумя разрешёнными полями"
+  solve:
+    cd /home/student/bulletin
+    git show review-base:status.py > status.py
+    python3 preview.py
+  accept cmd "python3" ok
+  check exec contract-check mode=fixed
+  on pass say "Дежурный сохранил нужную запись, а состав публичного ответа теперь определяет владелец страницы."

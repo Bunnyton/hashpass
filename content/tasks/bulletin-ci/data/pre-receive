@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+server=$(pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+while read -r old new ref; do
+    case "$ref" in
+        refs/heads/before|refs/heads/after|refs/heads/bypass|refs/heads/blocked|refs/heads/fixed) ;;
+        *) exit 1 ;;
+    esac
+    git archive "$new" > "$work/snapshot.tar"
+    mkdir "$work/src"
+    tar -xf "$work/snapshot.tar" -C "$work/src"
+    # Обязательные проверки сервера кладутся в снимок поверх присланных файлов.
+    for f in "$server"/required/*; do
+        test -f "$f" && cp "$f" "$work/src/"
+    done
+    printf 'CI: %s %s\n' "$new" "$ref"
+    rc=0
+    (cd "$work/src" && /opt/lab-venv/bin/python3 -m pytest --rootdir=. -c /home/student/pytest-ci.ini -v .) || rc=$?
+    printf '%s %s\n' "$new" "$rc" > "$server/last-${ref##*/}"
+    test "$rc" -eq 0 || exit "$rc"
+    rm -rf "$work/src"
+done

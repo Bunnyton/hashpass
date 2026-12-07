@@ -55,7 +55,7 @@ BLOCKS=(
     'bunnyton/git | Git — разбор полётов 2: git-secret git-divergent git-force-push git-unrelated git-add-p git-blame git-detached git-submodule git-tag'
     'bunnyton/git | Git — pull request: git-pr git-pr-conflict git-pr-review'
     'bunnyton/linux-advanced | Сборка пакетов: pkg-deb pkg-debsrc pkg-rpm pkg-arch pkg-appimage pkg-snap pkg-flatpak'
-    'bunnyton/linux-advanced | CI/CD: cicd-hooks cicd-write-hook cicd-check-hook cicd-share-hooks cicd-index cicd-tests cicd-sast cicd-gate cicd-release'
+    'bunnyton/linux-advanced | CI/CD: bulletin-review bulletin-contract bulletin-ci bulletin-delivery'
     'bunnyton/docker | Docker: docker-run docker-web docker-ports docker-volume docker-db docker-build docker-layers'
     'bunnyton/docker | Docker — глубже: docker-debug docker-network docker-compose docker-multistage docker-registry'
     'bunnyton/docker | Docker — под капотом: docker-inside docker-limits docker-caps'
@@ -120,6 +120,32 @@ for line in "${BLOCKS[@]}"; do
     for n in "${names[@]}"; do refs+=("${REF_OF[$n]}"); done
     hashpass course "$c" add block "$title"
     hashpass course "$c" block "$title" add "${refs[@]}"
+    if [[ "$c" == bunnyton/linux-advanced && "$title" == CI/CD ]]; then
+        # Убираем из этого блока только прежние задания лабораторной.
+        # Одноимённые задачи в других блоках и пользовательские дополнения сохраняются.
+        view=$(hashpass course "$c")
+        old=()
+        extra=()
+        while read -r item; do
+            for ref in "${refs[@]}"; do
+                [[ "$item" == "$ref" ]] && continue 2
+            done
+            case "$item" in
+                "$USER_LOGIN"/cicd-*)
+                    repo="${item%:*}"
+                    case "${repo##*/}" in
+                        cicd-sast|cicd-leaks|cicd-history|cicd-hooks|cicd-write-hook|cicd-check-hook|cicd-share-hooks|cicd-index|cicd-tests|cicd-gate|cicd-secret-gate|cicd-release)
+                            old+=("$item") ;;
+                        *) extra+=("$item") ;;
+                    esac ;;
+                *) extra+=("$item") ;;
+            esac
+        done < <(awk -v title="$title" '/^[^ ]/ {inside = ($0 == title)} inside && /^  / {print $1}' <<< "$view")
+        if (( ${#old[@]} )); then
+            hashpass course "$c" block "$title" rm "${old[@]}"
+        fi
+        hashpass course "$c" block "$title" order "${refs[@]}" "${extra[@]}"
+    fi
 done
 echo
 echo "готово. Курсы: hashpass course"

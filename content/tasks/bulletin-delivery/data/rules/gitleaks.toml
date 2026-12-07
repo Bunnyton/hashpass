@@ -1,0 +1,8 @@
+title = "Учебные ключи журнала смены"
+
+[[rules]]
+id = "shift-demo-token"
+description = "Учебный токен сервиса смены"
+regex = '''SHIFT_DEMO_([A-Z0-9]{16})'''
+secretGroup = 1
+entropy = 3.0

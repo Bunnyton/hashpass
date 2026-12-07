@@ -1,0 +1,39 @@
+#!/bin/sh
+# Прогоны сервера относятся к одной утечке: меняются только решение о тестах и состав коммита.
+set -eu
+cd /home/student/bulletin
+g() { runuser -u student -- git "$@"; }
+server=/srv/bulletin-ci.git
+ref_of() { g --git-dir="$server" rev-parse --verify "refs/heads/$1"; }
+result() { cat "$server/last-$1"; }
+before=$(ref_of before)
+test "$(result before)" = "$before 0"
+g diff --quiet public-contract "$before" -- . ':!data/ticket.json'
+g show "$before:data/ticket.json" | python3 -I -c 'import json,sys; card=json.load(sys.stdin); assert card.keys() - {"service","state","contact"} and {"service","state","contact"} <= card.keys()'
+head=$(g rev-parse HEAD)
+case "$HP_ARG_run" in
+    before) test "$head" = "$before" ;;
+    after)
+        test "$head" = "$before"
+        test "$(result after)" = "$before 1"
+        ! ref_of after >/dev/null 2>&1 ;;
+    bypass)
+        test "$(g rev-parse HEAD^)" = "$before"
+        g diff --quiet "$before" "$head" -- . ':!test_contract.py'
+        ! g cat-file -e "$head:test_contract.py" 2>/dev/null
+        test "$(ref_of bypass)" = "$head"
+        test "$(result bypass)" = "$head 0" ;;
+    blocked)
+        bypass=$(ref_of bypass)
+        test "$head" = "$bypass"
+        cmp -s "$server/required/test_contract.py" "/home/student/checks/test_contract.py"
+        test "$(result blocked)" = "$head 1"
+        ! ref_of blocked >/dev/null 2>&1 ;;
+    fixed)
+        bypass=$(ref_of bypass)
+        test "$(ref_of fixed)" = "$head"
+        test "$(result fixed)" = "$head 0"
+        test "$head" != "$bypass"
+        g diff --quiet "$bypass" "$head" -- . ':!status.py' ;;
+    *) exit 1 ;;
+esac

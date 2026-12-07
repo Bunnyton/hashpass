@@ -1,0 +1,6 @@
+#!/bin/sh
+# Вторая правка помощника: «исправление по замечанию» меняет только имя вызова.
+set -eu
+cd /home/student/bulletin
+sed -i 's/logging\.info(/logging.warning(/' status.py
+runuser -u student -- git commit -qam 'Исправлено по замечанию Semgrep: теперь предупреждение, а не информация'

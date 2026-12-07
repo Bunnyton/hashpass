@@ -1,0 +1,6 @@
+rules:
+  - id: review-log-data
+    languages: [python]
+    severity: WARNING
+    message: Проверь, какие данные получит читатель диагностики.
+    pattern: logging.info($FORMAT, $VALUE)

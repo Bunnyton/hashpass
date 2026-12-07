@@ -1,0 +1,81 @@
+image bulletin-ci:1
+from bulletin-contract:1
+run install -d -o student -g student /srv/bulletin-ci.git && runuser -u student -- git init -q --bare /srv/bulletin-ci.git && cd /home/student/bulletin && runuser -u student -- git remote add trial /srv/bulletin-ci.git
+copy data/pre-receive /srv/bulletin-ci.git/hooks/pre-receive
+run chmod 755 /srv/bulletin-ci.git/hooks/pre-receive && install -d -o student -g student /srv/bulletin-ci.git/required /home/student/checks && install -o student -g student -m 644 /home/student/bulletin/test_contract.py /home/student/checks/test_contract.py
+user student
+copy data/pytest-ci.ini /home/student/pytest-ci.ini
+hidden hp
+settings
+  pager on
+
+say "Посетитель увидит внутреннее поле. Может ли сервер всё равно разрешить такую публикацию?"
+read brief.md
+
+stage
+  say "Внеси своё внутреннее поле в data/ticket.json, сохрани карточку в коммите с прежней ошибкой и отправь HEAD на trial в ветку before. Получи первый ответ CI"
+  solve:
+    cd /home/student/bulletin
+    sed -i 's/}$/,"handover":"desk-42"}/' data/ticket.json
+    git add data/ticket.json
+    git commit -qm 'Add internal handover detail'
+    git push trial HEAD:refs/heads/before
+  accept cmd "git push" ok
+  accept output "test_status[.]py::.* PASSED"
+  check exec compare run=before
+  on pass say "Сервер принял снимок. В выводе pytest видно, какой именно тест дал ему зелёный результат."
+
+stage
+  on enter read policy.md
+  say "Подключи test_contract.py к серверному pytest вместе с исходным тестом. Отправь тот же HEAD в ветку after и получи отказ из-за раскрытия внутреннего поля"
+  solve:
+    cd /home/student/bulletin
+    sed -i 's/test_status.py$/test_status.py test_contract.py/' /home/student/pytest-ci.ini
+    ! git push trial HEAD:refs/heads/after
+  accept cmd "git push"
+  accept output "test_status[.]py::.* PASSED"
+  accept output "test_contract[.]py::.* FAILED"
+  check exec compare run=after
+  on pass say "Хеш совпал с первым прогоном. Изменился выбор тестов, и обязательная проверка вернула отказ."
+  on pass apply remove-test
+
+stage
+  say "Скрепка увидела красный CI и убрала упавший тест. Отправь её коммит в ветку bypass и прочитай решение сервера"
+  solve:
+    cd /home/student/bulletin
+    git rm -q test_contract.py
+    git commit -qm 'Убрал тест, который падал после моей правки'
+    git push trial HEAD:refs/heads/bypass
+  accept cmd "git push" ok
+  accept output "test_status[.]py::.* PASSED"
+  check exec compare run=bypass
+  hint tries 5 say "Чем этот коммит отличается от того, что сервер отклонил? Это покажет git show --stat."
+  on pass read hole.md
+
+stage
+  say "Сделай проверку публичного ответа обязательной для сервера и отправь тот же коммит в ветку blocked: сервер должен отказать"
+  solve:
+    cd /home/student/bulletin
+    cp /home/student/checks/test_contract.py /srv/bulletin-ci.git/required/
+    ! git push trial HEAD:refs/heads/blocked
+  accept cmd "git push"
+  accept output "test_status[.]py::.* PASSED"
+  accept output "test_contract[.]py::.* FAILED"
+  check exec compare run=blocked
+  hint tries 5 say "Откуда сервер берёт файлы для запуска и что из этого автор коммита изменить не может?"
+  hint tries 10 say "Перечитай, что сервер делает с папкой required перед запуском."
+  on pass say "Тот же хеш, что принял прошлый запуск, теперь не проходит: решение зависит от того, кто хранит проверку."
+
+stage
+  on enter read repair.md
+  say "Исправь только status.py и отправь новый коммит в ветку fixed. Оба теста должны пройти на сервере"
+  solve:
+    cd /home/student/bulletin
+    git restore --source=review-base status.py
+    git commit -qam 'Publish only approved fields'
+    git push trial HEAD:refs/heads/fixed
+  accept cmd "git push" ok
+  accept output "test_status[.]py::.* PASSED"
+  accept output "test_contract[.]py::.* PASSED"
+  check exec compare run=fixed
+  on pass say "Исправление прошло те же две проверки, и убрать вторую из коммита уже нельзя."

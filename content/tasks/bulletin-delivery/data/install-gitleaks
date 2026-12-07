@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+case "$(dpkg --print-architecture)" in
+    amd64) arch=x64; digest=9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c ;;
+    arm64) arch=arm64; digest=5f2edbe1f49f7b920f9e06e90759947d3c5dfc16f752fb93aaafc17e9d14cf07 ;;
+    *) exit 1 ;;
+esac
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+url="https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_${arch}.tar.gz"
+python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], "release.tgz")' "$url"
+echo "$digest  release.tgz" | sha256sum -c -
+tar -xzf release.tgz gitleaks
+install -m 755 gitleaks /usr/local/bin/gitleaks

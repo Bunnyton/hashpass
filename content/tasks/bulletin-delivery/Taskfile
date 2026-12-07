@@ -1,0 +1,98 @@
+image bulletin-delivery:1
+from bulletin-contract:1
+copy data/install-gitleaks /usr/local/share/bulletin/install-gitleaks
+run sh /usr/local/share/bulletin/install-gitleaks
+copy data/rules /home/student/rules
+run chown -R student:student /home/student/rules && install -d -o student -g student /srv/bulletin.git /srv/bulletin-releases && runuser -u student -- git init -q --bare -b main /srv/bulletin.git
+copy data/check-policy /usr/local/bin/check-policy
+run chmod 755 /usr/local/bin/check-policy
+copy data/pre-receive /srv/bulletin.git/hooks/pre-receive
+copy data/post-receive /srv/bulletin.git/hooks/post-receive
+run chmod 755 /srv/bulletin.git/hooks/pre-receive /srv/bulletin.git/hooks/post-receive
+user student
+copy data/initial-policy /home/student/security-check
+copy data/test_contract.py /home/student/bulletin/test_contract.py
+copy wiki.md /home/student/devsecops.md
+copy data/channel.example /home/student/bulletin/channel.example
+run cd /home/student/bulletin && runuser -u student -- git restore --source=review-base status.py && runuser -u student -- git add . && runuser -u student -- git commit -qm 'Keep the public response within its contract' && runuser -u student -- git tag before-update && runuser -u student -- git remote add origin /srv/bulletin.git && runuser -u student -- git push origin main
+run cd /home/student/bulletin && runuser -u student -- sed -i 's/delayed/restored/' data/ticket.json && runuser -u student -- sed -i 's/${SHIFT_TOKEN}/SHIFT_DEMO_9F2K7D4M8Q3V6J5X/' channel.example && runuser -u student -- git commit -qam 'Restore mail and configure its channel'
+copy data/security-check /home/student/security-check
+hidden hp
+settings
+  pager on
+
+say "Почта восстановлена. В рабочей копии уже restored. Что теперь видит посетитель?"
+read brief.md
+
+stage
+  say "Настрой ~/security-check: чистый снимок проходит, запись карточки в журнал и учебный токен останавливают выпуск. Результат покажет check-policy"
+  solve:
+    sed -i '/^echo /,$d' /home/student/security-check
+    echo 'semgrep scan --config /home/student/rules/logging.yml --error .' >> /home/student/security-check
+    echo 'gitleaks dir --config /home/student/rules/gitleaks.toml --redact --verbose .' >> /home/student/security-check
+    check-policy
+  accept cmd "check-policy" ok
+  accept output "Чистый снимок принят"
+  accept output "Снимок отклонён: review-log-data"
+  accept output "Снимок отклонён: shift-demo-token"
+  hint output "принят, а должен быть отклонён" say "Сервер смотрит на код выхода скрипта. Что возвращает Semgrep, когда нашёл проблему? Проверь `semgrep scan --help`."
+  hint output "виден учебный токен" say "Отчёт читают все, у кого есть доступ к журналу сервера. Что в `gitleaks dir --help` скрывает найденное значение?"
+  hint output "ещё не настроены" say "Скрипт всё ещё останавливается на заглушке. Открой ~/security-check и прочитай, что в нём написано."
+  on pass apply enable-warn
+  on pass read rules.md
+
+stage
+  say "Скрепка прислала ещё образец: та же передача карточки, но через logging.warning. Сделай так, чтобы check-policy отклонял и его, и не пропускал чистый снимок"
+  solve:
+    sed -i 's/logging\.info(/logging.$FUNC(/' /home/student/rules/logging.yml
+    check-policy
+  accept cmd "check-policy" ok
+  accept output "Чистый снимок принят"
+  accept output "logging[.]warning"
+  hint output "«logging.warning»: принят" say "Правило описывает форму вызова. Какое слово в образце привязывает его к `info`, и чем в правиле можно заменить любое имя?"
+  hint tries 5 say "Открой ~/rules/logging.yml и перечитай, что значат слова с долларом."
+  on pass say "Теперь правило ловит логирование под любым уровнем. Другие способы вывести карточку, например `print`, оно по-прежнему не увидит."
+
+stage
+  on enter read push.md
+  say "Отправь подготовленный коммит main. Найди в ответе сервера правило Gitleaks и файл, из-за которого выпуск остановился"
+  solve cd /home/student/bulletin && ! git push origin main
+  accept cmd "git push"
+  accept output "shift-demo-token"
+  accept output "channel[.]example"
+  accept output "pre-receive hook declined"
+  on pass say "Сервер отклонил этот снимок после проверки настроек. У посетителя по-прежнему прежний статус."
+
+stage
+  on enter read history.md
+  say "Восстанови шаблон channel.example на диске и проверь локальную историю Gitleaks. Покажи находку в ещё не принятом коммите с маскировкой значения"
+  solve:
+    cd /home/student/bulletin
+    git restore --source=before-update channel.example
+    gitleaks dir --config /home/student/rules/gitleaks.toml --redact channel.example
+    ! gitleaks git --config /home/student/rules/gitleaks.toml --redact --verbose --log-opts=before-update..HEAD
+  accept cmd "gitleaks git"
+  accept output "REDACTED"
+  accept output "shift-demo-token"
+  accept output "channel[.]example"
+  accept output "Commit:"
+  accept file /home/student/bulletin/channel.example "SHIFT_TOKEN=\$\{SHIFT_TOKEN\}"
+  on pass say "В рабочей копии осталась ссылка на переменную. Сканирование истории нашло прежнее значение и указало коммит."
+
+stage
+  on enter read release.md
+  say "Доставь восстановленный статус так, чтобы токена не было ни в одном отправляемом коммите. Сохрани прежнюю ссылку на токен и покажи JSON действующего выпуска"
+  solve:
+    cd /home/student/bulletin
+    git restore --source=before-update channel.example
+    git add channel.example
+    git commit --amend --no-edit -q
+    git push origin main
+    cat /srv/bulletin-releases/current/status.json
+  accept output "restored"
+  check exec released
+  hint output "Проверка истории отправки" say "Сервер нашёл токен в отправляемой истории, хотя в последнем снимке его уже нет. Что именно он проверил? Сколько коммитов ты отправляешь?"
+  hint tries 5 say "Если токен лежит в коммите, который ты ещё не отправлял, нужно ли оставлять этот коммит в истории?"
+  on pass say "На публичной странице новый статус. Файл revision рядом с ним связывает этот результат с проверенным коммитом."
+
+read handoff.md

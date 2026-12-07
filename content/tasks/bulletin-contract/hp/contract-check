@@ -1,0 +1,28 @@
+#!/bin/sh
+# Проверяем ответ предпросмотра на карточке студента и границу полей после исправления.
+set -eu
+cd /home/student/bulletin
+runuser -u student -- python3 - "$HP_ARG_mode" <<'PY'
+import json
+import subprocess
+import sys
+from pathlib import Path
+from status import public_fields
+
+ticket = json.loads(Path("data/ticket.json").read_text())
+allowed = {"service": "mail", "state": "delayed"}
+assert all(ticket[key] == value for key, value in allowed.items())
+assert ticket["contact"] == "inside-42@example.invalid"
+private = ticket.keys() - allowed.keys() - {"contact"}
+assert private
+page = json.loads(subprocess.check_output([sys.executable, "preview.py"]))
+if sys.argv[1] == "exposed":
+    assert any(key in page and page[key] == ticket[key] for key in private)
+elif sys.argv[1] == "fixed":
+    assert page == allowed
+    for service, state in [("web", "down"), ("chat", "up")]:
+        record = {"service": service, "state": state, "shift": 7, "ticket": "LOCAL"}
+        assert public_fields(record) == {"service": service, "state": state}
+else:
+    raise ValueError("unknown check")
+PY
