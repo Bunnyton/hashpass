@@ -36,7 +36,8 @@ class SeqMismatch(Exception):  # noqa: N818  (a signal, not a failure)
 
 def safe_name(ref: str) -> str:
     """Turn a task ref into one path component (`ns/x:1` -> `ns_x_1`); the ref itself lives in the file."""
-    return re.sub(r"[^A-Za-z0-9._-]", "_", ref) or "_"
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", ref)
+    return "_" if name in ("", ".", "..") else name
 
 
 def cap_output(text: str) -> str:

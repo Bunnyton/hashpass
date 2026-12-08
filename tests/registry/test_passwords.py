@@ -1,3 +1,9 @@
+import json
+import os
+import stat
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
 import pytest
 
 from hashpass.registry.passwords import (
@@ -77,3 +83,35 @@ def test_user_store_add_verify_persist_replace(tmp_path):
     store.add("alice", "rotated")
     assert UserStore(path).verify("alice", "rotated") is True
     assert UserStore(path).verify("alice", "s3cr3t") is False
+
+
+def test_user_store_replaces_with_private_complete_json(tmp_path, monkeypatch):
+    path = tmp_path / "users.json"
+    original_replace = os.replace
+    observed = []
+
+    def checked_replace(source, destination) -> None:
+        source = Path(source)
+        observed.append((stat.S_IMODE(source.stat().st_mode), json.loads(source.read_text())))
+        original_replace(source, destination)
+
+    monkeypatch.setattr(os, "replace", checked_replace)
+    UserStore(path).add("alice", "s3cr3t!!")
+    assert observed and observed[0][0] == stat.S_IRUSR | stat.S_IWUSR
+    assert "alice" in observed[0][1]
+    assert stat.S_IMODE(path.stat().st_mode) == stat.S_IRUSR | stat.S_IWUSR
+
+
+@pytest.mark.tier1
+def test_concurrent_registration_keeps_both_users(tmp_path):
+    """Two simultaneous registrations must not silently drop one user."""
+    path = tmp_path / "users.json"
+    store = UserStore(path)
+
+    def register(name: str) -> None:
+        store.add(name, "P@ss1234")
+
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        list(ex.map(register, ["alice", "bob"]))
+
+    assert store.has("alice") and store.has("bob")

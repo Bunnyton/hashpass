@@ -59,6 +59,13 @@ def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")      # same rule as imagestore.store._COMPONENT
+
+
+class UnsafeRepoNameError(ValueError):
+    """A repository name with a non-path-safe segment (`..`, hidden, empty)."""
+
+
 @dataclass(frozen=True)
 class Revision:
     """One immutable revision of a tag: what it holds (digests), what it stands on, who made it."""
@@ -107,6 +114,9 @@ class RepoIndex:
 
     def __init__(self, root: Path, name: str) -> None:
         """Open the index of `name` under `root` (nothing is created until a locked write)."""
+        if not all(_SEGMENT.fullmatch(seg) for seg in name.split("/")):   # `eve/../bob/x` is another repo
+            msg = f"unsafe image name: {name!r}"
+            raise UnsafeRepoNameError(msg)
         self._dir = Path(root) / name
         self._path = self._dir / "repo.json"
         self._writable = False

@@ -1,11 +1,15 @@
 """PBKDF2 password hashing + a JSON-backed user store with profiles and roles."""
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
+import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
 from functools import cache
 from pathlib import Path
 
@@ -22,7 +26,7 @@ _LEGACY = {"student": "user", "author": "user"}
 
 MIN_PASSWORD_LEN = 8
 # safe as a login AND as a per-user progress filename
-LOGIN_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+LOGIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 LOGIN_RULE = ("логин — латиницей, одним словом: буквы, цифры и . _ - (до 64 символов), "
               "например nikitin.vn")
 
@@ -138,6 +142,17 @@ class UserStore:
         """Open (creating on write) the user store at path."""
         self._path = Path(path)
 
+    @contextlib.contextmanager
+    def _locked(self) -> Generator[dict[str, dict[str, object]]]:
+        """Hold an exclusive flock on users.json.lock; re-read the store inside."""
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with (self._path.parent / (self._path.name + ".lock")).open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield self._load()
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
     def _load(self) -> dict[str, dict[str, object]]:
         if not self._path.exists():
             return {}
@@ -146,8 +161,21 @@ class UserStore:
 
     def _save(self, users: dict[str, dict[str, object]]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(json.dumps(users, indent=2), encoding="utf-8")
-        self._path.chmod(0o600)  # PBKDF2 hashes + profiles: not world-readable
+        fd, tmp = tempfile.mkstemp(prefix=f"{self._path.name}.", suffix=".tmp",
+                                   dir=self._path.parent)
+        try:
+            os.fchmod(fd, 0o600)  # create securely before writing password hashes
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(users, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            Path(tmp).replace(self._path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                Path(tmp).unlink()
+            raise
 
     def add(self, user: str, password: str, *, role: str = "user",
             group: str = "", comment: str = "") -> None:
@@ -159,10 +187,13 @@ class UserStore:
         if self.reserved(user):
             msg = f"логин {user} занят"
             raise ValueError(msg)
-        users = self._load()
-        users[user] = _record(hash_password(password), role, group, comment, time.time(),
-                              perms=sorted(DEFAULT) if role == "admin" else None)
-        self._save(users)
+        with self._locked() as users:
+            if self.reserved(user):                 # re-check inside the lock
+                msg = f"логин {user} занят"
+                raise ValueError(msg)
+            users[user] = _record(hash_password(password), role, group, comment, time.time(),
+                                  perms=sorted(DEFAULT) if role == "admin" else None)
+            self._save(users)
 
     def _reserved_path(self) -> Path:
         return self._path.with_name(self._path.stem + "-reserved.json")
@@ -187,11 +218,11 @@ class UserStore:
 
     def set_password(self, user: str, password: str) -> None:
         """Replace a user's password hash, preserving role/group/comment (KeyError if unknown)."""
-        users = self._load()
-        if user not in users:
-            raise KeyError(user)
-        users[user]["pw"] = hash_password(password)
-        self._save(users)
+        with self._locked() as users:
+            if user not in users:
+                raise KeyError(user)
+            users[user]["pw"] = hash_password(password)
+            self._save(users)
 
     def verify(self, user: str, password: str) -> bool:
         """Return whether password matches the stored hash for user (False if unknown)."""
@@ -224,11 +255,11 @@ class UserStore:
 
     def delete(self, user: str) -> bool:
         """Remove a user; return whether one was removed."""
-        users = self._load()
-        if user not in users:
-            return False
-        del users[user]
-        self._save(users)
+        with self._locked() as users:
+            if user not in users:
+                return False
+            del users[user]
+            self._save(users)
         try:
             reserved = json.loads(self._reserved_path().read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -243,50 +274,50 @@ class UserStore:
         if role not in ROLES:
             msg = f"unknown role: {role!r}"
             raise ValueError(msg)
-        users = self._load()
-        if user not in users:
-            raise KeyError(user)
-        if role == "admin" and users[user]["role"] != "admin":
-            users[user]["perms"] = sorted(DEFAULT)          # a new admin: everything but `admins`
-        elif role != "admin":
-            users[user].pop("perms", None)
-        users[user]["role"] = role
-        self._save(users)
+        with self._locked() as users:
+            if user not in users:
+                raise KeyError(user)
+            if role == "admin" and users[user]["role"] != "admin":
+                users[user]["perms"] = sorted(DEFAULT)          # a new admin: everything but `admins`
+            elif role != "admin":
+                users[user].pop("perms", None)
+            users[user]["role"] = role
+            self._save(users)
 
     def set_perms(self, user: str, boxes: Iterable[str]) -> None:
         """Set an admin's permission boxes (KeyError if unknown, ValueError if not an admin)."""
-        users = self._load()
-        if user not in users:
-            raise KeyError(user)
-        if users[user]["role"] != "admin":
-            msg = f"{user} не админ"
-            raise ValueError(msg)
-        users[user]["perms"] = sorted(clean(list(boxes), default=DEFAULT))
-        self._save(users)
+        with self._locked() as users:
+            if user not in users:
+                raise KeyError(user)
+            if users[user]["role"] != "admin":
+                msg = f"{user} не админ"
+                raise ValueError(msg)
+            users[user]["perms"] = sorted(clean(list(boxes), default=DEFAULT))
+            self._save(users)
 
     def set_group(self, user: str, group: str) -> None:
         """Change a user's group (server-side metadata, KeyError if unknown)."""
-        users = self._load()
-        if user not in users:
-            raise KeyError(user)
-        users[user]["group"] = group
-        self._save(users)
+        with self._locked() as users:
+            if user not in users:
+                raise KeyError(user)
+            users[user]["group"] = group
+            self._save(users)
 
     def set_comment(self, user: str, comment: str) -> None:
         """Change a user's comment (server-side metadata, KeyError if unknown)."""
-        users = self._load()
-        if user not in users:
-            raise KeyError(user)
-        users[user]["comment"] = comment
-        self._save(users)
+        with self._locked() as users:
+            if user not in users:
+                raise KeyError(user)
+            users[user]["comment"] = comment
+            self._save(users)
 
     def set_tz(self, user: str, tz: str) -> None:
         """Set the time zone the web shows times in for this user; "" = the browser's (KeyError if unknown)."""
-        users = self._load()
-        if user not in users:
-            raise KeyError(user)
-        users[user]["tz"] = tz
-        self._save(users)
+        with self._locked() as users:
+            if user not in users:
+                raise KeyError(user)
+            users[user]["tz"] = tz
+            self._save(users)
 
     def auto_approve(self, user: str) -> bool:
         """Whether this author's tasks approve themselves on push (off by default, admin too)."""
@@ -295,11 +326,11 @@ class UserStore:
 
     def set_auto_approve(self, user: str, *, on: bool) -> None:
         """Turn an author's auto-approval on/off (KeyError if unknown)."""
-        users = self._load()
-        if user not in users:
-            raise KeyError(user)
-        users[user]["auto_approve"] = on
-        self._save(users)
+        with self._locked() as users:
+            if user not in users:
+                raise KeyError(user)
+            users[user]["auto_approve"] = on
+            self._save(users)
 
     def all_users(self) -> list[dict[str, object]]:
         """Return every user's public profile, sorted by login (for the dashboard)."""

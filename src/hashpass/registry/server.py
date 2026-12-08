@@ -61,6 +61,7 @@ from hashpass.registry.refs import closure_refs
 from hashpass.registry.revisions import (
     REPO_ROLES,
     RepoIndex,
+    UnsafeRepoNameError,
     check_tag,
     parse_version,
     revision_version,
@@ -193,6 +194,15 @@ def _check_image_ref(info, name: str, version: str) -> None:
     if (info.name, info.version) != (name, version):
         msg = "meta name/version does not match the URL"
         raise ValueError(msg)
+
+
+def _safe_repo_name(name: str) -> bool:
+    """Whether every "/"-segment of `name` is a safe path component (no `..`, no hidden dirs)."""
+    try:
+        RepoIndex(Path("/nonexistent"), name)
+    except UnsafeRepoNameError:
+        return False
+    return True
 
 
 def _owner_of(name: str) -> str | None:
@@ -585,6 +595,7 @@ class PoolServer:
         self.people.register(app)
         app.before_request(self._legacy_catalog_gone)
         app.after_request(self._mark_architecture)
+        app.register_error_handler(UnsafeRepoNameError, lambda _exc: self._empty(HTTPStatus.BAD_REQUEST))
         return app
 
     @staticmethod
@@ -807,7 +818,7 @@ class PoolServer:
 
         3 owner (its namespace, or the admin), 2 maintainer, 1 author, 0 member, -1 nobody.
         """
-        if user is None:
+        if user is None or not _safe_repo_name(name):
             return -1
         if self._perm(user, "content") or _owner_of(name) == user:   # others' images: `content`
             return 3
