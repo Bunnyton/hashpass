@@ -50,27 +50,18 @@ BeforeAlias = Callable[[dict[str, str]], None]
 
 # The pool is reached directly (loopback in tests), so this client must NOT route through an
 # ambient HTTP(S)_PROXY -- a sandbox/corp proxy would intercept 127.0.0.1 and answer 500. An empty
-# ProxyHandler disables proxying for every request. For an HTTPS pool: a self-signed certificate is
-# accepted automatically (the common teaching-pool setup); HASHPASS_TLS_CAFILE pins a specific CA
-# (and then a bad cert is NOT silently accepted), HASHPASS_TLS_INSECURE=1 forces no verification.
-def _build_opener(*, insecure: bool = False) -> urllib.request.OpenerDirector:
+# ProxyHandler disables proxying for every request. For an HTTPS pool the certificate is always
+# verified (the pool has a real certificate); HASHPASS_TLS_CAFILE pins a specific CA. There is
+# no way to switch verification off and no silent fallback.
+def _build_opener() -> urllib.request.OpenerDirector:
     handlers: list[urllib.request.BaseHandler] = [urllib.request.ProxyHandler({})]
     cafile = os.environ.get("HASHPASS_TLS_CAFILE")
-    if insecure or os.environ.get("HASHPASS_TLS_INSECURE"):
-        handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))  # noqa: S323, SLF001
-    elif cafile:
+    if cafile:
         handlers.append(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=cafile)))
     return urllib.request.build_opener(*handlers)
 
 
 _DIRECT = _build_opener()
-_DIRECT_INSECURE = _build_opener(insecure=True)   # retried opener that trusts a self-signed pool
-
-
-def _is_cert_error(exc: Exception) -> bool:
-    """Whether exc is a TLS certificate-verification failure (self-signed / untrusted CA)."""
-    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-    return isinstance(reason, ssl.SSLCertVerificationError)
 
 
 def _not_found_error(exc: urllib.error.HTTPError, ref: str) -> RuntimeError | None:
@@ -203,16 +194,8 @@ class RemoteRegistry:
                 done += len(chunk)
                 on_bytes(done, total)
             return b"", headers
-        try:
-            with _DIRECT.open(req, timeout=_TIMEOUT) as resp:
-                return _drain(resp)
-        except urllib.error.HTTPError:
-            raise                                   # a real HTTP status -> callers handle it
-        except (urllib.error.URLError, ssl.SSLError) as exc:
-            if os.environ.get("HASHPASS_TLS_CAFILE") or not _is_cert_error(exc):
-                raise
-            with _DIRECT_INSECURE.open(req, timeout=_TIMEOUT) as resp:   # self-signed: trust it
-                return _drain(resp)
+        with _DIRECT.open(req, timeout=_TIMEOUT) as resp:   # a bad cert raises: never trusted silently
+            return _drain(resp)
 
     def _request(self, method: str, path: str, *,  # noqa: PLR0913
                  data: bytes | BinaryIO | None = None,

@@ -17,7 +17,6 @@ from hashpass.registry.codeview import highlight_lines, render_markdown_html
 from hashpass.registry.passwords import LOGIN_RULE
 from hashpass.registry.progress_store import outside_course
 from hashpass.registry.reference import normalise as _norm_cmd
-from hashpass.version import TRUSTED_HOSTS
 
 _REPO = "Bunnyton/hashpass"
 _TEMPLATES = Path(__file__).parent / "templates"
@@ -201,9 +200,6 @@ if [ "$(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || echo 0)" -lt 
   with_tty sudo sh -c 'printf "fs.inotify.max_user_instances = 8192\nfs.inotify.max_user_watches = 1048576\n" > /etc/sysctl.d/60-hashpass.conf && sysctl -q -p /etc/sysctl.d/60-hashpass.conf' \
     || echo "не удалось поднять лимит inotify -- не больше ~30 консолей одновременно" >&2
 fi
-# A school network may intercept TLS with a self-signed cert: then git/pip refuse GitHub, and
-# the second try skips verification for exactly the hosts the install talks to.
-TRUSTED="__TRUSTED__"
 # hashpass needs Python >= 3.13; Ubuntu 22.04/24.04 and Debian 12 ship older ones. Pick a new
 # enough interpreter, else install one: Ubuntu -> deadsnakes PPA, Fedora -> dnf, anything else ->
 # a standalone CPython via uv (no root). Every pip/site call below goes through "$PY".
@@ -226,8 +222,7 @@ if [ -z "$PY" ]; then
   else
     UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
     if [ ! -x "$UV" ]; then
-      { curl -fsSL https://astral.sh/uv/install.sh || curl -kfsSL https://astral.sh/uv/install.sh; } \
-        | env UV_NO_MODIFY_PATH=1 sh
+      curl -fsSL https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
     fi
     "$UV" python install 3.13
     PY="$("$UV" python find 3.13)"
@@ -245,10 +240,8 @@ if ! "$PY" -m pip --version >/dev/null 2>&1; then
   "$PY" -m ensurepip --user --upgrade >/dev/null 2>&1 || true
   if ! "$PY" -m pip --version >/dev/null 2>&1; then
     GETPIP="$(mktemp)"
-    curl -fsSL -o "$GETPIP" https://bootstrap.pypa.io/get-pip.py \
-      || curl -kfsSL -o "$GETPIP" https://bootstrap.pypa.io/get-pip.py
-    "$PY" "$GETPIP" --user --break-system-packages \
-      || PIP_TRUSTED_HOST="$TRUSTED" "$PY" "$GETPIP" --user --break-system-packages
+    curl -fsSL -o "$GETPIP" https://bootstrap.pypa.io/get-pip.py
+    "$PY" "$GETPIP" --user --break-system-packages
     rm -f "$GETPIP"
   fi
   if ! "$PY" -m pip --version >/dev/null 2>&1; then
@@ -259,10 +252,7 @@ fi
 # Install ONE commit's tarball, not a `git+` URL: a git clone drags the whole history
 # (hundreds of MB), the tarball is a few MB. The sha in the URL is also what the self-update
 # compares against (version.installed_commit).
-SHA="$(git ls-remote "https://github.com/__REPO__" refs/heads/main 2>/dev/null | cut -f1 || true)"
-if [ -z "$SHA" ]; then
-  SHA="$(git -c http.sslVerify=false ls-remote "https://github.com/__REPO__" refs/heads/main | cut -f1)"
-fi
+SHA="$(git ls-remote "https://github.com/__REPO__" refs/heads/main | cut -f1)"
 if [ -z "$SHA" ]; then
   echo "не удалось узнать версию hashpass на GitHub (нет сети?)" >&2
   exit 1
@@ -271,12 +261,9 @@ fi
 # older pip (Ubuntu 22.04: pip 22.0) rejects the unknown flag -- pass it only when supported.
 BSP=""
 "$PY" -m pip install --help 2>/dev/null | grep -q -- --break-system-packages && BSP="--break-system-packages"
-pip_install() {   # pip_install ARGS... -- retry trusting the hosts above on a TLS failure
+pip_install() {
   # shellcheck disable=SC2086  # $BSP is empty or one flag
-  "$PY" -m pip install --user $BSP "$@" && return 0
-  echo "повторяю без проверки сертификата (самоподписанный прокси в сети?)" >&2
-  # shellcheck disable=SC2086
-  PIP_TRUSTED_HOST="$TRUSTED" "$PY" -m pip install --user $BSP "$@"
+  "$PY" -m pip install --user $BSP "$@"
 }
 # `--upgrade --force-reinstall --no-deps`: pip normally sees "hashpass X.Y.Z is
 # already installed" and does nothing -- even when `main` has moved and we forgot to
@@ -330,7 +317,6 @@ def _install_script(pool_url: str, *, role: str, nxt: str, extra: str = ":") -> 
     return (_INSTALL_TEMPLATE
             .replace("__POOL__", pool_url.rstrip("/"))
             .replace("__REPO__", _REPO)
-            .replace("__TRUSTED__", " ".join(TRUSTED_HOSTS))
             .replace("__ROLE__", role)
             .replace("__EXTRA__", extra)
             .replace("__NEXT__", nxt))
@@ -353,11 +339,8 @@ _PW_HINT = "Не короче 8 символов, минимум одна бук
 def render_front(pool_url: str) -> str:
     """Public front page: what the pool is + the one install command."""
     url = pool_url.rstrip("/")
-    # A self-signed HTTPS pool needs curl -k to fetch the installer (the pip step uses GitHub's
-    # real cert, so it is unaffected); a plain-http pool does not.
-    flags = "-fsSLk" if pool_url.startswith("https://") else "-fsSL"
     return _env.get_template("front.html.j2").render(
-        title="hashpass", nav=False, active="", url=url, flags=flags)
+        title="hashpass", nav=False, active="", url=url, flags="-fsSL")
 
 
 def render_login(error: str = "", *, signed_in: str = "", role: str = "", next_url: str = "",  # noqa: PLR0913

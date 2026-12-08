@@ -7,7 +7,6 @@ from hashpass import version
 from hashpass.version import check_and_update
 
 OLD, NEW = "a" * 40, "b" * 40
-TWO_TRIES = 2
 
 
 @pytest.fixture(autouse=True)
@@ -136,30 +135,26 @@ def test_pip_install_uses_commit_tarball(monkeypatch):
 
 
 @pytest.mark.tier1
-def test_pip_install_retries_trusting_hosts_on_self_signed(monkeypatch):
-    """A school MITM proxy with a self-signed cert: the second try trusts github/pypi."""
+def test_pip_install_stops_on_certificate_error(monkeypatch):
     run = _Run(fail=1)
     monkeypatch.setattr(version.subprocess, "run", run)
-    assert version._pip_install(NEW)  # noqa: SLF001 is True
-    assert len(run.calls) == TWO_TRIES
-    trusted = (run.calls[1][1] or {}).get("PIP_TRUSTED_HOST", "")
-    for host in ("github.com", "codeload.github.com", "pypi.org", "files.pythonhosted.org"):
-        assert host in trusted.split()
+    result = version._pip_install(NEW)  # noqa: SLF001
+    assert len(run.calls) == 1
+    assert "PIP_TRUSTED_HOST" not in (run.calls[0][1] or {})
+    assert result is False
 
 
 @pytest.mark.tier1
-def test_remote_commit_retries_without_ssl_verify(monkeypatch):
+def test_remote_commit_stops_on_certificate_error(monkeypatch):
     calls = []
 
     def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess:
         calls.append(cmd)
-        if "http.sslVerify=false" not in cmd:
-            raise subprocess.CalledProcessError(128, cmd, stderr="SSL certificate problem: self-signed")
-        return subprocess.CompletedProcess(cmd, 0, stdout=f"{NEW}\trefs/heads/main\n", stderr="")
+        raise subprocess.CalledProcessError(128, cmd, stderr="SSL certificate problem: self-signed")
 
     monkeypatch.setattr(version.subprocess, "run", run)
-    assert version.remote_commit() == NEW
-    assert len(calls) == TWO_TRIES
+    assert version.remote_commit() is None
+    assert calls == [["git", "ls-remote", "https://github.com/Bunnyton/hashpass", "refs/heads/main"]]
 
 
 @pytest.mark.tier1

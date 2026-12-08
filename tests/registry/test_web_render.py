@@ -22,7 +22,7 @@ def test_front_shows_install_command():
     html = render_front("http://pool.example/")
     assert "http://pool.example/install.sh" in html
     assert "curl -fsSL http://pool.example/install.sh" in html   # plain http: no -k
-    assert "curl -fsSLk https://pool.example/install.sh" in render_front("https://pool.example/")  # self-signed
+    assert "curl -fsSL https://pool.example/install.sh" in render_front("https://pool.example/")
 
 
 @pytest.mark.tier1
@@ -191,12 +191,13 @@ def test_install_script_refreshes_apt_lists_before_install():
 
 
 @pytest.mark.tier1
-def test_install_script_retries_pip_trusting_hosts_on_self_signed():
+def test_install_script_keeps_tls_verification():
     script = render_install_script("http://pool.example/")
-    assert "PIP_TRUSTED_HOST=" in script
-    for host in ("github.com", "codeload.github.com", "pypi.org", "files.pythonhosted.org"):
-        assert host in script
-    assert "http.sslVerify=false" in script          # git ls-remote behind the same proxy
+    assert 'git ls-remote "https://github.com/Bunnyton/hashpass" refs/heads/main' in script
+    assert script.count("ls-remote") == 1
+    assert "http.sslVerify=false" not in script
+    assert "PIP_TRUSTED_HOST" not in script
+    assert "curl -k" not in script
 
 
 @pytest.mark.tier1

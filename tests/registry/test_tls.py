@@ -1,4 +1,4 @@
-"""Tier2: an HTTPS pool with a self-signed cert is reached automatically (no env, scheme optional)."""
+"""Tier2: HTTPS pool certificates are verified; a self-signed one is trusted only via HASHPASS_TLS_CAFILE."""
 import shutil
 import socket
 import ssl
@@ -11,8 +11,9 @@ from pathlib import Path
 import pytest
 
 from hashpass.imagestore.store import ImageStore
+from hashpass.registry import remote
 from hashpass.registry.passwords import UserStore
-from hashpass.registry.remote import RemoteRegistry
+from hashpass.registry.remote import PoolUnavailableError, RemoteRegistry
 from hashpass.registry.server import make_server
 
 
@@ -26,19 +27,23 @@ def _self_signed(tmp_path: Path) -> tuple[Path, Path]:
     cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
     subprocess.run(   # a throwaway self-signed cert for the test
         ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key),
-         "-out", str(cert), "-days", "1", "-subj", "/CN=localhost"],
+         "-out", str(cert), "-days", "1", "-subj", "/CN=localhost",
+         "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"],
         check=True, capture_output=True)
     return cert, key
 
 
 @pytest.mark.tier2
 @pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl not installed")
-def test_self_signed_https_pool_is_used_automatically(tmp_path, monkeypatch):
-    # No TLS env vars: the client must trust the self-signed cert on its own, and figure out
-    # the scheme so a bare host:port (and even a wrong http://) still reaches the HTTPS pool.
-    monkeypatch.delenv("HASHPASS_TLS_INSECURE", raising=False)
-    monkeypatch.delenv("HASHPASS_TLS_CAFILE", raising=False)
+def test_pinned_cafile_https_pool_is_used_and_scheme_is_detected(tmp_path, monkeypatch):
+    # With the pool cert pinned explicitly (HASHPASS_TLS_CAFILE) the client reaches it, and figures
+    # out the scheme so a bare host:port (and even a wrong http://) still reaches the HTTPS pool.
     cert, key = _self_signed(tmp_path)
+    monkeypatch.setenv("HASHPASS_TLS_CAFILE", str(cert))
+    ctx = ssl.create_default_context(cafile=str(cert))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPSHandler(context=ctx))
+    monkeypatch.setattr(remote, "_DIRECT", opener)   # the opener is built at import time
     port = _free_port()
     users = UserStore(tmp_path / "users.json")
     users.add("admin", "pass123!", role="admin")
@@ -79,5 +84,26 @@ def test_silent_tcp_client_does_not_block_other_https_requests(tmp_path):
             assert resp.status == HTTPStatus.OK
     finally:
         silent.close()          # first: frees a pre-fix accept loop so shutdown() can return
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+@pytest.mark.tier2
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl not installed")
+def test_self_signed_https_pool_is_rejected_without_explicit_trust(tmp_path, monkeypatch):
+    # С1: an unverifiable cert must NOT be silently trusted (password/token/image would go to a MITM).
+    monkeypatch.delenv("HASHPASS_TLS_CAFILE", raising=False)
+    cert, key = _self_signed(tmp_path)
+    port = _free_port()
+    users = UserStore(tmp_path / "users.json")
+    users.add("admin", "pass123!", role="admin")
+    server = make_server(ImageStore(tmp_path / "store"), users, b"0" * 32,
+                         host="127.0.0.1", port=port, certfile=cert, keyfile=key)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(PoolUnavailableError, match="CERTIFICATE_VERIFY_FAILED"):
+            RemoteRegistry(f"https://127.0.0.1:{port}").login("admin", "pass123!")
+    finally:
         server.shutdown()
         thread.join(timeout=5)

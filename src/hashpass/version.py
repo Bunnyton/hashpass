@@ -18,9 +18,6 @@ _BRANCH = "main"
 _ENV_NO_UPDATE = "HASHPASS_NO_UPDATE"
 _ENV_UPDATED = "HASHPASS_JUST_UPDATED"   # set across the re-exec so one launch updates at most once
 _LS_REMOTE_TIMEOUT = 15.0   # measured up to 5.7 s on a slow link; a timeout reads as «offline»
-# A school/office network may MITM TLS with a self-signed cert: pip and git then refuse GitHub.
-# The second try trusts exactly these hosts (the repo tarball + PyPI for the build backend).
-TRUSTED_HOSTS = ("github.com", "codeload.github.com", "pypi.org", "files.pythonhosted.org")
 _ARCHIVE_SHA = re.compile(r"/archive/([0-9a-f]{40})\.tar\.gz$")
 _ARCHIVE_ANY = re.compile(r"/archive/(?:refs/heads/)?([^/]+)\.tar\.gz$")
 
@@ -57,18 +54,12 @@ def installed_commit() -> str | None:
 def remote_commit(timeout: float = _LS_REMOTE_TIMEOUT) -> str | None:
     """Return the current commit of `main` on GitHub (`git ls-remote`), or None offline."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    out = ""
-    for extra in ([], ["-c", "http.sslVerify=false"]):   # 2nd try: behind a self-signed proxy
-        try:
-            out = subprocess.run(["git", *extra, "ls-remote", _REPO_URL, f"refs/heads/{_BRANCH}"],
-                                 capture_output=True, text=True, timeout=timeout, check=True,
-                                 env=env).stdout
-            break
-        except subprocess.CalledProcessError as exc:
-            if "certificate" not in str(exc.stderr).lower():
-                return None
-        except (subprocess.SubprocessError, OSError):
-            return None
+    try:
+        out = subprocess.run(["git", "ls-remote", _REPO_URL, f"refs/heads/{_BRANCH}"],
+                             capture_output=True, text=True, timeout=timeout, check=True,
+                             env=env).stdout
+    except (subprocess.SubprocessError, OSError):
+        return None
     sha = out.split()[0] if out.split() else ""
     return sha if len(sha) == 40 else None   # noqa: PLR2004  (a full git sha)
 
@@ -81,16 +72,10 @@ def _pip_install(commit: str) -> bool:
                                   timeout=60, check=False).stdout
         if "--break-system-packages" in helptext:     # PEP 668 distros; old pip lacks the flag
             pip.append("--break-system-packages")
+        subprocess.run([*pip, archive_url(commit)], check=True, timeout=600)
     except (subprocess.SubprocessError, OSError):
         return False
-    trusting = {**os.environ, "PIP_TRUSTED_HOST": " ".join(TRUSTED_HOSTS)}
-    for env in (None, trusting):          # 2nd try: TLS intercepted by a self-signed proxy
-        try:
-            subprocess.run([*pip, archive_url(commit)], check=True, timeout=600, env=env)
-        except (subprocess.SubprocessError, OSError):
-            continue
-        return True
-    return False
+    return True
 
 
 def _updates_disabled(argv: list[str]) -> bool:
