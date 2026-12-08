@@ -64,7 +64,7 @@ def _base(need: str = "usr/bin/systemd-socket-activate") -> Path:
 def _build(tmp_path, monkeypatch, labfile: str, base: Path) -> cli.Home:
     monkeypatch.setattr(cli, "ensure_base_image", lambda _env, _store, **_kw: base)
     monkeypatch.setattr(cli, "_author_identity", lambda _env, _io: "dev")
-    monkeypatch.setenv("HASHPASS_POOL", "http://127.0.0.1:9")       # never the local service
+    monkeypatch.setattr(cli, "POOL_URL", "http://127.0.0.1:9")       # never the local service
     src = tmp_path / "src"
     for m, line in (("pc", "echo pc > /etc/hp-who"), ("web", "echo web > /etc/hp-who"),
                     ("router", "echo router > /etc/hp-who")):

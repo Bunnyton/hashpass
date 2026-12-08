@@ -61,6 +61,7 @@ from hashpass.image.debian import prepare_debian_tar
 from hashpass.imagestore.store import ImageStore, did_you_mean, registry_key
 from hashpass.lab.build import stage_nodes
 from hashpass.lab.parse import labfile_of, load_labfile
+from hashpass.pool import LEGACY_POOL_HOSTS, POOL_URL
 from hashpass.progress import current_stage
 from hashpass.recipe.model import (
     Action,
@@ -106,7 +107,6 @@ _CREDS_NAME = "creds.json"
 _WORK_DIRNAME = "work"
 _REGISTRY_DIRNAME = "registry"     # local registry service data: store/, users.json, secret
 _ENV_REGISTRY = "HASHPASS_REGISTRY"
-_ENV_POOL = "HASHPASS_POOL"          # student: the pool URL to register/login/pull against
 _POOL_NAME = "pool.json"             # student: saved {url, user}
 # The local registry service. LOCALHOST ONLY -- images are pushed here, never to a real remote
 # (no 185.x). A fixed URL keeps the login token cache stable across invocations.
@@ -1624,7 +1624,7 @@ def _author_identity(env: Home, io: Io) -> str:
     """
     Return the login whose namespace owns the images built here.
 
-    With a pool configured (`hashpass login` / $HASHPASS_POOL) it is the POOL login, and the
+    With a pool configured (`hashpass login`) it is the POOL login, and the
     local registry service is never started, logged into or pushed to. Only the NAME is needed
     to build (the password matters at push), so no network is touched when possible: a live
     cached token names the user; else the login pool.json remembers from the last successful
@@ -1896,12 +1896,9 @@ def _looks_like_registry_url(url: str) -> bool:
     return "://" in stripped or ":" in stripped or "." in stripped
 
 
-def _prompt_registry(env: Home, registry: str | None, io: Io) -> str:
-    """Resolve the registry URL: explicit arg → saved (pool.json/$HASHPASS_POOL) → prompt once."""
-    url = _pool_url(env, registry) or (io.read("Адрес реестра/пула (URL): ") or "").strip()
-    if not url:
-        msg = "не задан адрес реестра (укажите URL или задайте один раз через login)"
-        raise RuntimeError(msg)
+def _prompt_registry(env: Home, registry: str | None, _io: Io) -> str:
+    """Resolve the registry URL and validate internal overrides."""
+    url = _pool_url(env, registry)
     if not _looks_like_registry_url(url):
         msg = (f"адрес реестра «{url}» не похож на URL "
                "(ожидается host:port, http(s)://host или host.domain)")
@@ -2043,8 +2040,7 @@ def cmd_logout(env: Home, registry: str | None = None, io: Io | None = None) -> 
     """
     Forget the cached pool token; keep the saved pool URL, but clear the remembered login.
 
-    URL resolution mirrors `login` (explicit arg -> $HASHPASS_POOL -> saved pool.json), but never
-    prompts: with no URL known there's nothing to log out of.
+    Use the same registry as login.
     """
     io = io or _default_io()
     url = _pool_url(env, registry)
@@ -2749,9 +2745,32 @@ def save_pool(env: Home, url: str, user: str) -> None:
     _pool_path(env).write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def _pool_url(env: Home, explicit: str | None = None) -> str | None:
-    """Resolve the pool URL: explicit arg -> $HASHPASS_POOL -> saved pool.json."""
-    return explicit or os.environ.get(_ENV_POOL) or load_pool(env).get("url") or None
+def _pool_url(_env: Home, explicit: str | None = None) -> str:
+    """Use the public pool unless an internal caller supplies a registry."""
+    return explicit or POOL_URL
+
+
+def migrate_pool(env: Home) -> None:
+    """Move state from the former public pool address on the first upgraded launch."""
+    from hashpass import my_courses  # noqa: PLC0415
+
+    pool = load_pool(env)
+    previous = pool.get("url")
+    if previous == POOL_URL and not pool.get("local"):
+        return
+    if not pool:
+        return
+    if isinstance(previous, str) and registry_key(previous) in (
+        *LEGACY_POOL_HOSTS, registry_key(POOL_URL),
+    ):
+        cache = CredentialCache(env.creds)
+        old_keys = [previous, *_url_variants(previous)]
+        cache.move(old_keys, POOL_URL, now=time.time())
+        if user := pool.get("user"):
+            course_cache.move_pool(env.root, previous, POOL_URL, user,
+                                   my_courses.current(env.root, previous))
+        my_courses.move_pool(env.root, previous, POOL_URL)
+    save_pool(env, POOL_URL, str(pool.get("user") or "") if not pool.get("local") else "")
 
 
 def _url_variants(url: str) -> list[str]:
@@ -2759,8 +2778,7 @@ def _url_variants(url: str) -> list[str]:
     Equivalent forms of the same pool URL, tried when looking up a cached token.
 
     The cache key is whatever string was passed to `RemoteRegistry(...)` at login time --
-    but `hashpass login "$POOL_URL"` and `hashpass push` (which falls back to
-    pool.json.url or $HASHPASS_POOL) can each spell the same address slightly
+    but `hashpass login "$POOL_URL"` and `hashpass push` can spell the same address slightly
     differently ("https://IP:8080", "IP:8080", trailing slash).  Try all reasonable
     forms so a scheme/slash mismatch doesn't lose the token.
     """
@@ -2801,26 +2819,10 @@ def _student_token(env: Home, url: str) -> str | None:
     return next((t for k in _url_variants(url) if (t := cache.last_token(k)) and token_user(t) == user), None)
 
 
-def cmd_config_pool(env: Home, url: str | None = None, io: Io | None = None) -> int:
-    """
-    Show or set the saved pool address (`hashpass config pool [URL]`).
-
-    Without URL, print the current pool. With URL, save it to pool.json so later runs use it;
-    the scheme is optional (the client tries https then http) — e.g. `config pool 1.2.3.4:8080`.
-    """
+def cmd_config_pool(_env: Home, io: Io | None = None) -> int:
+    """Print the fixed public pool address."""
     io = io or _default_io()
-    if url is None:
-        current = _pool_url(env)
-        io.write(f"текущий пул: {current}\n" if current else "пул не задан\n")
-        return 0
-    url = url.strip()
-    if not url:
-        msg = "укажите адрес пула, например: hashpass config pool 1.2.3.4:8080"
-        raise RuntimeError(msg)
-    pool = load_pool(env)
-    keep_user = str(pool.get("user", "")) if pool.get("url") == url else ""
-    save_pool(env, url, keep_user)   # switching pools drops the stale login hint
-    io.write(f"\x1b[32m✓ пул сохранён\x1b[0m: {url}\n")
+    io.write(f"текущий пул: {POOL_URL}\n")
     return 0
 
 
@@ -2842,10 +2844,7 @@ def _prompt_new_password(io: Io) -> str:
 def cmd_register(env: Home, pool_url: str | None = None, io: Io | None = None) -> int:
     """Register on the pool (only login+password required; a comment -- name, group -- optional)."""
     io = io or _default_io()
-    url = _pool_url(env, pool_url) or (io.read("Адрес пула (URL): ") or "").strip()
-    if not url:
-        msg = "не задан адрес пула (--pool или HASHPASS_POOL)"
-        raise RuntimeError(msg)
+    url = _pool_url(env, pool_url)
     user = _read_login(io)
     comment = ""          # asked per course on joining now (2026-11-04)
     password = _prompt_new_password(io)
@@ -2863,10 +2862,7 @@ def cmd_pool_login(env: Home, pool_url: str | None = None, io: Io | None = None)
     session silently); with no cached token it prompts for login + password directly, as before.
     """
     io = io or _default_io()
-    url = _pool_url(env, pool_url) or (io.read("Адрес пула (URL): ") or "").strip()
-    if not url:
-        msg = "не задан адрес пула (--pool или HASHPASS_POOL)"
-        raise RuntimeError(msg)
+    url = _pool_url(env, pool_url)
     cached_user = _cache_hit_or_forget(env, url, io)
     if cached_user is not None:
         user = _ask_relogin(env, url, io, cached_user)
@@ -2987,11 +2983,6 @@ def _require_pool_identity(env: Home, io: Io) -> tuple[str, str]:
             save_pool(env, url, "")                     # keep the URL, drop the login hint
         else:
             return url, user
-    if not url:
-        url = (io.read("Адрес пула (URL): ") or "").strip()
-        if not url:
-            msg = "не задан адрес пула (HASHPASS_POOL)"
-            raise RuntimeError(msg)
     user = _read_login(io)
     client = RemoteRegistry(url, cache=CredentialCache(env.creds))
     try:
@@ -3097,9 +3088,6 @@ def cmd_course_search(env: Home, query: str = "", io: Io | None = None) -> int:
     from hashpass.library import collect  # noqa: PLC0415
     io = io or _default_io()
     url = _pool_url(env)
-    if not url:
-        msg = "пул не задан — hashpass login --pool <адрес>"
-        raise RuntimeError(msg)
     token = _pool_token(env, url) or ""
     client = RemoteRegistry(url, cache=CredentialCache(env.creds))
     try:

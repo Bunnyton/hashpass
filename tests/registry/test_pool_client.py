@@ -1,8 +1,10 @@
 """Student pool client: pool.json config, URL resolution, number->ref, and parallel pull_new."""
 import pytest
 
-from hashpass import cli
+from hashpass import cli, my_courses
+from hashpass.course_cache import CourseCatalog
 from hashpass.imagestore.store import ImageStore
+from hashpass.pool import POOL_URL
 from hashpass.registry.catalog import Catalog
 from hashpass.registry.creds import CredentialCache
 from hashpass.registry.remote import RemoteRegistry
@@ -25,39 +27,38 @@ def test_pool_config_roundtrip(tmp_path):
 
 
 @pytest.mark.tier1
-def test_config_pool_shows_and_sets(tmp_path, monkeypatch):
-    monkeypatch.delenv("HASHPASS_POOL", raising=False)
-    env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "h")}, default_home=tmp_path)
+def test_config_pool_ignores_saved_address_and_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("HASHPASS_POOL", "https://other.example")
+    env = cli.Home(tmp_path)
+    cli.save_pool(env, "http://old", "alice")
     out: list[str] = []
     io = cli.Io(read=lambda _p: None, write=out.append, clock=lambda: "")
     assert cli.cmd_config_pool(env, io=io) == 0
-    assert "не задан" in "".join(out)
-    assert cli.cmd_config_pool(env, "1.2.3.4:8080", io=io) == 0     # scheme optional
-    assert cli.load_pool(env)["url"] == "1.2.3.4:8080"
-    out.clear()
-    assert cli.cmd_config_pool(env, io=io) == 0
-    assert "1.2.3.4:8080" in "".join(out)
+    assert out == [f"текущий пул: {POOL_URL}\n"]
+    assert cli._pool_url(env) == POOL_URL  # noqa: SLF001
 
 
 @pytest.mark.tier1
-def test_config_pool_switch_drops_stale_user(tmp_path):
-    env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "h")}, default_home=tmp_path)
-    cli.save_pool(env, "http://old", "alice")
-    cli.cmd_config_pool(env, "http://new", io=cli.Io(read=lambda _p: None, write=lambda _s: None,
-                                                     clock=lambda: ""))
-    assert cli.load_pool(env) == {"url": "http://new", "user": ""}   # login hint reset on switch
+def test_migrate_pool_preserves_session_and_current_course(tmp_path):
+    env = cli.Home(tmp_path)
+    previous = "https://135.106.177.228:8080"
+    cli.save_pool(env, previous, "alice")
+    cache = CredentialCache(env.creds)
+    cache.save(previous, "token", 4_000_000_000)
+    my_courses.choose(env.root, previous, "alice/linux")
+    old_catalog = CourseCatalog(env.root, previous, "alice").path
+    old_catalog.parent.mkdir(parents=True)
+    old_catalog.write_text('{"entries":[{"ref":"alice/lab:1","number":1}]}', encoding="utf-8")
 
+    cli.migrate_pool(env)
+    cli.migrate_pool(env)
 
-@pytest.mark.tier1
-def test_pool_url_resolution_precedence(tmp_path, monkeypatch):
-    env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "h")}, default_home=tmp_path)
-    monkeypatch.delenv("HASHPASS_POOL", raising=False)
-    assert cli._pool_url(env) is None  # noqa: SLF001
-    cli.save_pool(env, "http://saved", "u")
-    assert cli._pool_url(env) == "http://saved"  # noqa: SLF001
-    monkeypatch.setenv("HASHPASS_POOL", "http://env")
-    assert cli._pool_url(env) == "http://env"  # noqa: SLF001  (env beats the saved file)
-    assert cli._pool_url(env, "http://explicit") == "http://explicit"  # noqa: SLF001  (explicit wins)
+    assert cli.load_pool(env) == {"url": POOL_URL, "user": "alice"}
+    assert cache.cached_token(POOL_URL, now=0) == "token"
+    assert cache.cached_token(previous, now=0) is None
+    assert my_courses.activate(env.root, POOL_URL) == "alice/linux"
+    assert CourseCatalog(env.root, POOL_URL, "alice").cached() == [{"ref": "alice/lab:1", "number": 1}]
+    my_courses.use_course(POOL_URL, None)
 
 
 @pytest.mark.tier1

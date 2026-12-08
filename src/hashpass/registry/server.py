@@ -33,6 +33,7 @@ from werkzeug.serving import make_server as _wsgi_make_server
 from hashpass.architecture import SUPPORTED_ARCHES
 from hashpass.imagestore.store import ImageStore, did_you_mean
 from hashpass.key import global_key
+from hashpass.pool import POOL_URL
 from hashpass.registry import courses as course_model
 from hashpass.registry import era, perms
 from hashpass.registry.access import can, sees_hidden
@@ -987,7 +988,7 @@ class PoolServer:
         return user, None
 
     def _pool_url(self) -> str:
-        return f"{request.scheme}://{request.host}"
+        return POOL_URL
 
     @staticmethod
     def _split_ref(tail: str) -> tuple[str, str] | None:

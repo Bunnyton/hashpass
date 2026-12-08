@@ -40,6 +40,22 @@ class CredentialCache:
         token = self._load().get(registry, {}).get("token")
         return token if isinstance(token, str) else None
 
+    def move(self, previous: Iterable[str], current: str, *, now: float) -> None:
+        """Rekey the session after its registry moves to a new origin."""
+        data = self._load()
+        keys = [key for key in dict.fromkeys(previous) if key != current and key in data]
+        if not keys:
+            return
+        entry = data.get(current, {})
+        if entry.get("expiry", 0) <= now:
+            best = max(keys, key=lambda key: data[key].get("expiry", 0))
+            if not entry or data[best].get("expiry", 0) > entry.get("expiry", 0):
+                data[current] = data[best]
+        for key in keys:
+            del data[key]
+        self._path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        self._path.chmod(0o600)
+
     def forget(self, registry: str) -> None:
         """Drop the cached token for registry (used when the server signals it is invalid)."""
         data = self._load()
