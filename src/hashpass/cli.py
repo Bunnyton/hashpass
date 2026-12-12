@@ -1282,8 +1282,9 @@ def _sound_args(environ: Mapping[str, str]) -> list[str]:
     return args
 
 
-def _interactive_console(runner: object, *, user: str | None = None, sudo: bool = True,
-                         grade_port: int | None = None, extra_args: list[str] | None = None) -> None:
+def _interactive_console(runner: object, *, user: str | None = None, sudo: bool = True,  # noqa: PLR0913
+                         grade_port: int | None = None, extra_args: list[str] | None = None,
+                         network_base: Path | None = None) -> None:
     """
     Boot the student's machine in the FOREGROUND, on the real terminal; return once it powers off.
 
@@ -1301,8 +1302,7 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
     argv = [*apparmor.nspawn_cmd(), "-b", "-q", "-M", machine, f"--setenv=TERM={term}", *term_args,
             *_sound_args(os.environ)]
     if (Path(runner.rootfs) / "etc/systemd/system/hp-docker-host.service").is_file():
-        # Rootless Docker needs its own inotify quota for student (UID 1000).
-        # Include the 100000:65536 subordinate IDs allocated by the Docker recipe.
+        # Isolate the student's inotify quota and include the course's subordinate IDs.
         argv += ["--private-users=0:165536", "--private-users-ownership=off"]
     if user:
         argv.append(f"--setenv=HP_USER={user}")
@@ -1321,7 +1321,9 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
     except (termios.error, ValueError, OSError):
         saved_tty = None
     try:
-        subprocess.run(argv, check=False)
+        from hashpass.runner.podman_network import launch_console  # noqa: PLC0415
+
+        launch_console(argv, machine, network_base, grade_port)
     finally:
         # SAFETY: nspawn leaves the terminal in raw mode and an interrupted/failed boot would
         # otherwise leave the shell "hung"; always restore it. And terminate the machine -- a
@@ -1368,6 +1370,33 @@ def _say_failed_under_emulation(rootfs: Path, *, keep: Path = _ARM_REPORT,
     sys.stderr.write(f"\x1b[2m  отчёт эмуляции: {keep} — пришлите его автору hashpass\x1b[0m\n")
 
 
+def _task_console_network(session: object, store: ImageStore, ref: str, base: Path,
+                          cleanup: contextlib.ExitStack) -> tuple[list[str], dict[Path, str | None] | None, Path | None, Path | None]:
+    """Choose the console's namespace, grading sockets and trusted helper base."""
+    from hashpass.lab.runtime import grade_dir  # noqa: PLC0415
+
+    lab = getattr(session, "lab", None)
+    if lab is not None:
+        return [], lab.sockets, None, None
+    if not (session.student.rootfs / "etc/systemd/system/hp-grade.service").is_file():
+        return [], None, None, None
+
+    # A task may pin its own guest base. Only HashPass's Debian base may run the
+    # network helper on the host network.
+    pinned = store.get(ref).base
+    if pinned:
+        name, _, version = pinned.rpartition(":")
+        if f"{name}:{parse_version(version)[0]}" != base_ref():
+            base = _local_base_layer(store)
+            if base is None:
+                msg = f"Для сети Podman требуется установленный образ {base_ref()}"
+                raise RuntimeError(msg)
+    directory = grade_dir()
+    cleanup.callback(shutil.rmtree, directory)
+    relay = directory / "console.sock"
+    return ["--private-network", f"--bind-ro={relay}:/run/hp-grade.sock"], {relay: None}, base, relay
+
+
 def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR0913
               student_id: str = _DEFAULT_STUDENT,
               on_complete: Callable[[bool, list[dict[str, object]]], None] | None = None,
@@ -1390,12 +1419,16 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
     # every command the student runs, in order; a caller's list is streamed to the pool live
     history = history if history is not None else []
     lab = getattr(session, "lab", None)
+    cleanup = contextlib.ExitStack()
     completed = False
     grader: threading.Thread | None = None
     try:
+        extra, sockets, network_base, relay = _task_console_network(session, store, ref, base, cleanup)
         port, grader = _grade_server(session, router, io.clock, stop, session.meta.readme, history,
-                                     sockets=lab.sockets if lab is not None else None)
-        extra: list[str] = []
+                                     sockets=sockets)
+        if relay is not None:
+            # Only this socket is mounted into the guest. The host directory is private (0700).
+            relay.chmod(0o666)
         if lab is not None:            # a lab: its other machines come up first (spec 2026-11-02)
             machines.reap_orphans()
             if (full := machines.no_room(extra=len(lab.nodes))) is not None:
@@ -1411,7 +1444,8 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
         router.to(_sink_noop)
         grader.start()
         _interactive_console(session.student, user=session.meta.settings.user,
-                             sudo=session.meta.settings.sudo, grade_port=port, extra_args=extra)
+                             sudo=session.meta.settings.sudo, grade_port=port, extra_args=extra,
+                             network_base=network_base)
         stop.set()
         grader.join(timeout=_GRADER_JOIN)
         router.to(io.write)                # final sweep on host stdout (any stage / voice bye at exit)
@@ -1422,6 +1456,7 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
         stop.set()
         if grader is not None and not grader.is_alive() and hasattr(grader, "close_listeners"):
             grader.close_listeners()       # never started (a lab did not come up): its sockets
+        cleanup.close()
         session.teardown()
         # Overlay upper + lower stacks left on disk are ~1 GB per boot and mostly root-owned;
         # without this every `hashpass run` leaks that much into `env.work/run/` and fills /home
