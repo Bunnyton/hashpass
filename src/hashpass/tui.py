@@ -524,10 +524,10 @@ class PoolTUI(App):
         self.notify(f"Добро пожаловать, {self.user}!", severity="information", timeout=4)
 
     def _background_sync(self, *, connected: bool = False) -> None:
-        from hashpass.cli import _outbox_dir  # noqa: PLC0415
+        from hashpass.cli import pending_attempts  # noqa: PLC0415
         if self._sync_worker is not None and self._sync_worker.is_alive():
             return
-        if not connected and not any(_outbox_dir(self.env, self.url, self.user).glob("*/course-*/*.json")):
+        if not connected and not any(pending_attempts(self.env, self.url, self.user)):
             return
         self._sync_worker = threading.Thread(target=self._sync_solutions, args=(self.url, self.user, self.token),
                                              daemon=True)

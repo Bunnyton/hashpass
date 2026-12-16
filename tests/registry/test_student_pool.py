@@ -248,3 +248,35 @@ def test_lost_grade_acknowledgement_replays_one_solution(registry, tmp_path, mon
     solution = client.solution(ref, token=token)
     assert solution["session_id"] == uploader.session_id
     assert [item["command"] for item in solution["entries"]] == ["pwd"]
+
+
+@pytest.mark.tier2
+def test_domain_change_replays_original_offline_grade(registry, tmp_path, monkeypatch):
+    env = _env(tmp_path)
+    client = RemoteRegistry(registry.base_url)
+    token = client.register("stud", "pass123!", group="G")
+    ref, digest = "lab:1", "earned"
+    Catalog(registry.catalog_path).add_task(ref, digest, hidden=False, auto=True)
+    old, new = "https://135.106.177.228:8080", "https://hashpass.pro"
+    history = [{"command": "pwd", "output": "/home/stud"}]
+    untouched = []
+    for pool, user in ((old, "stud"), (old, "other"), ("other.example", "stud")):
+        folder = cli._outbox_dir(env, pool, user) / "amd64" / "course-"  # noqa: SLF001
+        attempt = cli.AttemptUploader(client, ref, history, token=token, outbox=folder)
+        attempt.close("passed", result={"digest": digest, "history": history}, online=False)
+        if pool == old and user == "stud":
+            original_session = attempt.session_id
+        else:
+            untouched.append(next(folder.glob("*.json")))
+
+    def loopback(url: str, **kwargs: str) -> RemoteRegistry:
+        assert url == new
+        return RemoteRegistry(registry.base_url, **kwargs)
+
+    monkeypatch.setattr(cli, "RemoteRegistry", loopback)
+    assert cli.replay_pending(env, "https://another.example", "stud", token) == 0
+    assert cli.replay_pending(env, new, "stud", token) == 1
+    assert client.progress(token=token)["stud"][ref]["status"] == "passed"
+    assert client.solution(ref, token=token)["session_id"] == original_session
+    assert cli.replay_pending(env, new, "stud", token) == 0
+    assert set((env.root / "outbox").rglob("*.json")) == set(untouched)

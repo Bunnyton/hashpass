@@ -3194,13 +3194,19 @@ def _outbox_dir(env: Home, url: str, user: str) -> Path:
     return env.root / "outbox" / hashlib.sha256(scope).hexdigest()
 
 
+def pending_attempts(env: Home, url: str, user: str) -> Iterator[Path]:
+    """Include queues saved before the production pool moved from its IP to its domain."""
+    yield from _outbox_dir(env, url, user).glob("*/course-*/*.json")
+    if registry_key(url) in ("hashpass.pro", "hashpass.pro:443"):
+        yield from _outbox_dir(env, "135.106.177.228:8080", user).glob("*/course-*/*.json")
+
+
 def replay_pending(env: Home, url: str, user: str, token: str) -> int:
     """Deliver this account's queued sessions to the courses and architectures they came from."""
     if not (url and user and token) or token_user(token) not in (None, user):
         return 0
     sent = 0
-    root = _outbox_dir(env, url, user)
-    for path in sorted(root.glob("*/course-*/*.json"), key=lambda p: p.name):
+    for path in sorted(pending_attempts(env, url, user), key=lambda p: p.name):
         arch = path.parent.parent.name
         if arch not in SUPPORTED_ARCHES:
             continue
