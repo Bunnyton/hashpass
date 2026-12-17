@@ -11,6 +11,7 @@ from docker-compose:1
 run rm -rf /home/student/shop
 # data: data/recipes — генератор и Dockerfile руками; pages/*.txt — python-ом с random.seed(5)
 copy data/recipes /home/student/recipes
+copy data/check-site.sh /usr/local/lib/hp-docker/check-site.sh
 run chown -R student:student /home/student/recipes
 
 hidden hp
@@ -38,9 +39,19 @@ stage
   accept output "(?m)^site\s"
   check live docker image inspect site
   neutral ls cat pwd cd
-  on pass say "Шестьдесят с лишним мегабайт — а сам сайт, судя по docker history site, весит меньше одного."
+  on pass say "Больше 60 МБ. Посмотрим, какой шаг сборки занял столько места."
   hint output "Unable to find image" say "Образ site ещё не собран: его собирают из Dockerfile, как greeter и shop."
   hint tries 5 say "Сначала docker build -t с именем, потом список образов — в нём есть размер."
+
+stage
+  say "Покажи историю слоёв образа site и найди самый тяжёлый шаг сборки"
+  solve docker history site
+  accept cmd "docker history site" ok
+  accept cmd "docker image history site" ok
+  accept cmd "docker history site:latest" ok
+  accept cmd "docker image history site:latest" ok
+  neutral ls cat pwd cd
+  on pass say "Самый тяжёлый слой создал install-tools.sh. Готовые страницы занимают меньше мегабайта."
 
 stage
   say "Переделай Dockerfile так, чтобы образ site весил меньше 10 МБ — а сайт в нём остался целиком"
@@ -48,12 +59,13 @@ stage
     printf '%s\n' 'FROM busybox AS build' 'COPY install-tools.sh /src/' 'RUN sh /src/install-tools.sh' 'COPY . /src' 'RUN sh /src/generate.sh' 'FROM busybox' 'COPY --from=build /www /www' 'EXPOSE 80' 'CMD ["httpd", "-f", "-p", "80", "-h", "/www"]' > /home/student/recipes/Dockerfile
     docker build -t site /home/student/recipes
   accept cmd "docker build" ok
-  check live s=$(docker image inspect -f '{{.Size}}' site) && [ "$s" -lt 10000000 ] && docker run --rm site sh -c 'test ! -e /opt/tools && test "$(ls /www | wc -l)" -ge 321 && grep -q "Рецепты" /www/index.html'
+  check live sh /usr/local/lib/hp-docker/check-site.sh
   neutral ls cat pwd cd vim vi nano
   on enter read multistage.md
   on pass say "Ступеней может быть сколько угодно: отдельно тесты, отдельно сборка, а в итог — только результат. docker build --target build соберёт одну мастерскую."
   hint output "нет инструментов генератора" say "Генератору нужны инструменты — на той ступени, где он запускается. Что в ней есть?"
   hint output "failed to compute cache key" say "COPY --from берёт файлы из ступени. Есть ли в ней такой путь — и правильно ли названа ступень?"
+  hint output "Successfully tagged" say "Если site уже меньше 10 МБ, проверь, есть ли в нём /www/index.html. Генератор создаёт /www на первой ступени. После второго FROM перенеси этот каталог в /www командой COPY --from и пересобери site."
   hint tries 5 say "docker images site: сколько теперь? Если почти столько же — что в образе осталось от инструментов? docker history site."
   hint tries 10 say "rm в последнем RUN не уменьшает образ: слой с инструментами лежит ниже. Нужна ступень, на которую инструменты не попадают вовсе."
 
