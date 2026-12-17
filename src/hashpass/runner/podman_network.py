@@ -47,9 +47,17 @@ def _listeners(net: Path) -> set[tuple[str, int, str]]:
 
 
 def _guest_ports(machine: str, grade_port: int) -> set[tuple[str, int]] | None:
+    # Docker's CLI lists ports per container. Podman has a native batch query.
+    query = """
+if [ /run/docker.sock -ef /run/user/1000/docker.sock ]; then
+    ids=$(/usr/bin/docker ps --quiet) || exit 1
+    for id in $ids; do /usr/bin/docker port "$id" || exit 1; done
+else
+    exec /usr/bin/podman port --all
+fi"""
     try:
         found = subprocess.run(["sudo", "machinectl", "shell", f"student@{machine}",
-                                "/usr/bin/podman", "port", "--all"], stdin=subprocess.DEVNULL,
+                                "/bin/sh", "-c", query], stdin=subprocess.DEVNULL,
                                capture_output=True, text=True, errors="replace", check=False, timeout=10)
     except subprocess.TimeoutExpired:  # an emulated guest can be busy building an image
         return None
