@@ -7,10 +7,12 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from importlib import metadata
+from pathlib import Path
 
-__version__ = "0.3.4"  # informational; updates follow the commit on `main`, not this number
+__version__ = "0.3.5"  # informational; updates follow the commit on `main`, not this number
+_ARCHIVE_COMMIT = "$Format:%H$"  # git archive stamps source tarballs, including the offline wheel
 
 _REPO = "Bunnyton/hashpass"
 _REPO_URL = f"https://github.com/{_REPO}"
@@ -49,6 +51,23 @@ def installed_commit() -> str | None:
         return m.group(1)
     vcs = info.get("vcs_info") or {}
     return str(vcs.get("commit_id") or "") or None
+
+
+def display_version() -> str:
+    """Identify the running checkout or commit-pinned package without contacting the pool."""
+    root = Path(__file__).resolve().parents[2]
+    revision = None
+    if re.fullmatch(r"[0-9a-f]{40}", _ARCHIVE_COMMIT):
+        revision = _ARCHIVE_COMMIT[:12]
+    elif (root / ".git").exists():
+        with suppress(OSError, subprocess.CalledProcessError):
+            revision = subprocess.check_output(
+                ["git", "describe", "--always", "--match=", "--dirty", "--abbrev=12"],
+                cwd=root, text=True, stderr=subprocess.DEVNULL,
+            ).strip()
+    elif (commit := installed_commit()) and re.fullmatch(r"[0-9a-f]{40}", commit):
+        revision = commit[:12]
+    return f"{__version__} ({revision or 'ревизия неизвестна'})"
 
 
 def remote_commit(timeout: float = _LS_REMOTE_TIMEOUT) -> str | None:

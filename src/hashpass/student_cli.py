@@ -12,13 +12,18 @@ from hashpass.sudo import ensure_sudo
 _NEEDS_SUDO = (None, "run", "pull")   # these unpack/run containers via `sudo …`
 
 
+class _ShowVersion(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None) -> None:  # noqa: ARG002
+        print(f"{parser.prog} {version.display_version()}")
+        parser.exit()
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the one `hashpass` parser: courses for students + build/push/clone/serve for authors."""
     parser = argparse.ArgumentParser(prog="hashpass",
                                      description="Курсы, задания и образы hashpass: проходить, "
                                                  "собирать, публиковать.")
-    parser.add_argument("--version", action="version",
-                        version=f"hashpass {version.__version__}")
+    parser.add_argument("--version", action=_ShowVersion, nargs=0, help="показать версию и ревизию клиента")
     parser.add_argument("--no-update", action="store_true",
                         help="не обновляться при запуске (иначе ставится свежий main с GitHub)")
     sub = parser.add_subparsers(dest="command", metavar="<команда>")

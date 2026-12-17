@@ -70,3 +70,41 @@ def test_unknown_command_exits_nonzero():
     with pytest.raises(SystemExit) as exc:
         student_cli.main(["frobnicate"])
     assert exc.value.code != 0
+
+
+@pytest.mark.tier1
+def test_version_identifies_installed_revision(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(student_cli.version, "__file__", str(tmp_path / "site-packages/hashpass/version.py"))
+    for revision in ("1234567890ab" + "0" * 28, "abcdef124567" + "0" * 28):
+        monkeypatch.setattr(student_cli.version, "installed_commit", lambda rev=revision: rev)
+        with pytest.raises(SystemExit) as exc:
+            student_cli.main(["--version"])
+        assert exc.value.code == 0
+        assert revision[:12] in capsys.readouterr().out
+
+
+@pytest.mark.tier1
+def test_version_identifies_source_checkout_from_another_directory(monkeypatch, tmp_path, capsys):
+    import subprocess  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    repo = Path(student_cli.version.__file__).resolve().parents[2]
+    if not (repo / ".git").exists():
+        pytest.skip("requires a Git checkout")
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        student_cli.main(["--version"])
+    assert exc.value.code == 0
+    assert revision[:12] in capsys.readouterr().out
+
+
+@pytest.mark.tier1
+def test_version_identifies_offline_archive_without_pip_source(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(student_cli.version, "__file__", str(tmp_path / "site-packages/hashpass/version.py"))
+    monkeypatch.setattr(student_cli.version, "installed_commit", lambda: None)
+    monkeypatch.setattr(student_cli.version, "_ARCHIVE_COMMIT", "fedcba654321" + "0" * 28, raising=False)
+    with pytest.raises(SystemExit) as exc:
+        student_cli.main(["--version"])
+    assert exc.value.code == 0
+    assert "fedcba654321" in capsys.readouterr().out

@@ -60,8 +60,13 @@ def test_run_live_goes_through_the_booted_console_machine(tmp_path, monkeypatch)
 
     from hashpass.runner import nspawn  # noqa: PLC0415
     calls: list[list[str]] = []
-    monkeypatch.setattr(nspawn.subprocess, "run",
-                        lambda argv, **_kw: calls.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
+
+    def capture(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        assert kwargs.get("stdin") == subprocess.DEVNULL  # background checks cannot consume typed commands
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(nspawn.subprocess, "run", capture)
     r = NspawnRunner(tmp_path)
     r.live_machine = "hp-abc"
     assert r.run_live(["sh", "-c", "echo x > /home/student/f"]).exit_code == 0

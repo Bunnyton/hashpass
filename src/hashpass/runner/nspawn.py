@@ -133,7 +133,7 @@ class NspawnRunner:
             argv = ["/bin/sh", "-c", f"echo {b64} | base64 -d | /bin/sh"]
         p = subprocess.run(
             ["sudo", "machinectl", "shell", self.live_machine, *argv],
-            capture_output=True, text=True, encoding="utf-8", check=False,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", check=False,
         )
         return RunResult("", p.stderr, p.returncode)
 
