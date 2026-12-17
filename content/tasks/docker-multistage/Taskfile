@@ -11,6 +11,7 @@ from docker-compose:1
 run rm -rf /home/student/shop
 # data: data/recipes — генератор и Dockerfile руками; pages/*.txt — python-ом с random.seed(5)
 copy data/recipes /home/student/recipes
+copy data/multistage.conf /etc/containers/containers.conf.d/90-multistage.conf
 copy data/check-site.sh /usr/local/lib/hp-docker/check-site.sh
 run chown -R student:student /home/student/recipes
 
