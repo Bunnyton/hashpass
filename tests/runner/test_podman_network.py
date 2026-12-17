@@ -107,28 +107,11 @@ def test_interruption_before_registration_reaps_foreground_process(monkeypatch, 
 
 
 @pytest.mark.tier1
-@pytest.mark.parametrize("docker", [True, False])
-def test_query_selected_engine(tmp_path, docker, monkeypatch):
-    def executable(name: str, script: str) -> Path:
-        path = tmp_path / name
-        path.write_text("#!/bin/sh\n" + script)
-        path.chmod(0o755)
-        return path
+def test_guest_queries_podman_for_student_ports(monkeypatch):
+    query = Mock(return_value=subprocess.CompletedProcess([], 0, stdout="80/tcp -> 0.0.0.0:8001"))
+    monkeypatch.setattr(subprocess, "run", query)
 
-    engine = tmp_path / "docker.sock"
-    engine.touch()
-    public = tmp_path / "public"
-    if docker:
-        public.symlink_to(engine)
-    podman = executable("podman", 'echo "80/tcp -> 0.0.0.0:8001"')
-    cli = executable("docker", 'case "$1" in ps) echo abc;; port) echo "80/tcp -> 0.0.0.0:8002";; esac')
-    run = subprocess.run
-
-    def guest(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
-        query = argv[-1].replace("/run/docker.sock", os.fspath(public)).replace(
-            "/run/user/1000/docker.sock", os.fspath(engine))
-        query = query.replace("/usr/bin/docker", os.fspath(cli)).replace("/usr/bin/podman", os.fspath(podman))
-        return run(["/bin/sh", "-c", query], **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", guest)
-    assert _guest_ports("hp-test", 45000) == {("tcp", 8002 if docker else 8001)}
+    assert _guest_ports("hp-test", 45000) == {("tcp", 8001)}
+    assert query.call_args.args[0] == [
+        "sudo", "machinectl", "shell", "student@hp-test", "/usr/bin/podman", "port", "--all",
+    ]
