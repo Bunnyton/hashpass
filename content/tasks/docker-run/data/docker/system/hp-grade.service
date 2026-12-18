@@ -1,0 +1,12 @@
+[Unit]
+Description=Connect the private course network to the HashPass grader
+ConditionPathExists=/run/hp-grade.sock
+Before=console-getty.service
+
+[Service]
+User=student
+PassEnvironment=HP_PORT
+ExecStart=/usr/bin/systemd-socket-activate -l 127.0.0.1:${HP_PORT} /usr/lib/systemd/systemd-socket-proxyd /run/hp-grade.sock
+
+[Install]
+WantedBy=multi-user.target

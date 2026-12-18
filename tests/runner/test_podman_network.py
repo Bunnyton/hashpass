@@ -1,14 +1,11 @@
-import os
 import subprocess
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 from hashpass.runner.podman_network import (
-    _confirmed,
     _guest_ports,
-    _listeners,
+    _preview,
     _published_ports,
     _stop_helper,
     _sync,
@@ -22,24 +19,13 @@ def test_preview_uses_only_published_external_ports():
 9babdc0868e6	80/tcp -> 0.0.0.0:8080
 53/udp -> 0.0.0.0:5353
 80/tcp -> 127.0.0.1:8070
-22/tcp -> 0.0.0.0:22
+80/tcp -> 0.0.0.0:80
+1/tcp -> 0.0.0.0:0
 80/tcp -> 0.0.0.0:45123
 80/tcp -> 0.0.0.0:65536
 80/tcp -> 192.0.2.1:8082
 """
-    assert _published_ports(published, 45123) == {("tcp", 8080), ("udp", 5353)}
-
-
-@pytest.mark.tier1
-def test_poweroff_while_monitor_holds_proc_directory():
-    with subprocess.Popen(["sleep", "30"]) as proc:
-        fd = os.open(f"/proc/{proc.pid}", os.O_DIRECTORY)
-        try:
-            proc.terminate()
-            proc.wait()
-            assert _listeners(Path(f"/proc/self/fd/{fd}/net")) == set()
-        finally:
-            os.close(fd)
+    assert _published_ports(published, 45123) == {("tcp", 80), ("tcp", 8080), ("udp", 5353)}
 
 
 @pytest.mark.tier1
@@ -72,24 +58,38 @@ def test_disappearing_slirp_socket_does_not_interrupt_console(tmp_path):
 
 
 @pytest.mark.tier1
-def test_busy_host_port_warns_once_and_is_retried(tmp_path, capsys, monkeypatch):
-    errors = {"error": {"desc": "bad request: add_hostfwd: slirp_add_hostfwd failed"}}
-    api = Mock(side_effect=[errors, errors, {"return": {"id": 9}}])
+@pytest.mark.parametrize("guest_port", [80, 8080])
+def test_unavailable_or_low_port_gets_a_loopback_preview(tmp_path, capsys, monkeypatch, guest_port):
+    error = {"error": {"desc": "bad request: add_hostfwd: slirp_add_hostfwd failed"}}
+    success = {"return": {"id": 9}}
+    responses = [error, success] if guest_port == 8080 else [success]  # noqa: PLR2004
+    api = Mock(side_effect=responses)
     monkeypatch.setattr("hashpass.runner.podman_network._api", api)
     forwarded = {}
-    warned = set()
-    for _ in range(3):
-        _sync(tmp_path / "api", forwarded, {("tcp", 8080)}, warned)
-    assert capsys.readouterr().err.count("127.0.0.1:8080") == 1
-    assert forwarded == {("tcp", 8080): 9}
+    for _ in range(2):
+        _sync(tmp_path / "api", forwarded, {("tcp", guest_port)}, set())
+    host_port = api.call_args.kwargs["host_port"]
+    assert host_port >= 1024 and host_port != guest_port  # noqa: PLR2004
+    assert api.call_args.kwargs["host_addr"] == "127.0.0.1"
+    assert api.call_args.kwargs["guest_port"] == guest_port
+    assert capsys.readouterr().err.count(f"http://127.0.0.1:{host_port}/") == 1
+    assert forwarded == {("tcp", guest_port): 9}
 
 
 @pytest.mark.tier1
-def test_failed_query_keeps_previous_socket_but_not_its_replacement():
-    previous = {("tcp", 8080, "101"), ("tcp", 8081, "102")}
-    listeners = {("tcp", 8080, "101"), ("tcp", 8081, "103")}
-    assert _confirmed(listeners, previous, None) == {("tcp", 8080, "101")}
-    assert _confirmed(listeners, previous, set()) == set()
+def test_web_console_does_not_query_or_forward_published_ports(monkeypatch):
+    console = Mock()
+    console.poll.side_effect = [None, 0]
+    helper = Mock()
+    helper.poll.return_value = None
+    ports = Mock()
+    api = Mock()
+    monkeypatch.setattr("hashpass.runner.podman_network._guest_ports", ports)
+    monkeypatch.setattr("hashpass.runner.podman_network._api", api)
+    monkeypatch.setattr("hashpass.runner.podman_network.time.sleep", Mock())
+    _preview(console, helper, machine="hp-test", grade_port=41234, api=None)
+    ports.assert_not_called()
+    api.assert_not_called()
 
 
 @pytest.mark.tier1
@@ -113,5 +113,6 @@ def test_guest_queries_podman_for_student_ports(monkeypatch):
 
     assert _guest_ports("hp-test", 45000) == {("tcp", 8001)}
     assert query.call_args.args[0] == [
-        "sudo", "machinectl", "shell", "student@hp-test", "/usr/bin/podman", "port", "--all",
+        "sudo", "machinectl", "shell", "student@hp-test", "/usr/bin/podman", "--remote",
+        "--url", "unix:///run/docker.sock", "port", "--all",
     ]

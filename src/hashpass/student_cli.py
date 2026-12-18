@@ -81,7 +81,7 @@ def _web_run(task: str, port: int) -> NoReturn:
     argv = ["ttyd", "-i", "127.0.0.1", "-p", str(port), "-W", "-O", "-m", "1", "-s", "SIGINT",
             "--", sys.executable, "-m", "hashpass", "--no-update", "run", task]
     try:
-        os.execvp("ttyd", argv)  # noqa: S606 — fixed executable, no shell
+        os.execvpe("ttyd", argv, {**os.environ, "HASHPASS_NO_PORT_PREVIEW": "1"})  # noqa: S606 — fixed executable, no shell
     except FileNotFoundError as exc:
         msg = "Установите ttyd на сервере и добавьте его в PATH"
         raise RuntimeError(msg) from exc

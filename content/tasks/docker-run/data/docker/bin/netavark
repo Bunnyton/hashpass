@@ -1,0 +1,332 @@
+#!/usr/bin/python3
+"""Podman bridge networking for a console with read-only network sysctls."""
+import contextlib
+import fcntl
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import subprocess as sp
+import sys
+import time
+
+NATIVE = "/usr/lib/podman/netavark"
+TAP = "hp-uplink"
+
+
+def command(*args, data=None):
+    proc = sp.run(args, input=data, capture_output=True, text=True)
+    if proc.returncode:
+        raise RuntimeError((proc.stdout + proc.stderr).strip() or f"{args[0]} exited {proc.returncode}")
+    return proc.stdout
+
+
+def background(args, *fds, log=sp.DEVNULL):
+    return sp.Popen(args, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=log,
+                    start_new_session=True, pass_fds=fds)
+
+
+def transit_subnet(subnets):
+    # Slirp configures two virtual IPv4 services within this subnet. Keep them
+    # outside every subnet on this bridge so addresses remain available to IPAM.
+    for block in ("169.254.239.0/24", "198.18.239.0/24", "192.0.2.0/24", "10.0.2.0/24"):
+        pool = ipaddress.ip_network(block)
+        if all(not item.overlaps(pool) for item in subnets if item.version == 4):
+            return pool
+    raise ValueError("no separate IPv4 subnet available for the userspace gateway")
+
+
+def add_uplink(ns, network, nsfile, exit_fd, folder, mac):
+    bridge = network["network_interface"]
+    subnets = [ipaddress.ip_network(entry["subnet"]) for entry in network["subnets"]]
+    pool = transit_subnet(subnets)
+    ipv6 = any(item.version == 6 for item in subnets)
+    if any(item.overlaps(ipaddress.ip_network("fd00::/64")) for item in subnets if item.version == 6):
+        raise ValueError("slirp4netns reserves fd00::/64 on an IPv6 uplink")
+
+    reader, writer = os.pipe()
+    try:
+        # Isolate mount propagation so slirp's sandbox can pivot its root even
+        # when systemd has given the Podman service shared submounts.
+        args = ["/usr/bin/unshare", "--mount", "--propagation", "private",
+                "/usr/bin/slirp4netns", "--disable-host-loopback", "--enable-sandbox", "--enable-seccomp", f"--cidr={pool}", f"--exit-fd={exit_fd}",
+                f"--ready-fd={writer}", "--netns-type=path", f"--mtu={(network.get('options') or {}).get('mtu', 1500)}"]
+        if ipv6:
+            args.append("--enable-ipv6")
+        with (folder / "slirp.log").open("w") as log:
+            background([*args, nsfile, TAP], exit_fd, writer, log=log)
+        os.close(writer)
+        writer = None
+        if not select.select([reader], [], [], 10)[0] or not os.read(reader, 1):
+            raise RuntimeError("slirp4netns startup failed: " + (folder / "slirp.log").read_text()[-500:])
+    finally:
+        os.close(reader)
+        if writer is not None:
+            os.close(writer)
+    command(*ns, "ip", "link", "set", TAP, "master", bridge, "up")
+
+    # The gateway IP also serves aardvark-dns. Locally addressed packets stay
+    # on the bridge. Redirect transit Ethernet frames directly to libslirp,
+    # regardless of the kernel's IP forwarding setting. These MAC addresses
+    # are libslirp's IPv4 and IPv6 router MACs (slirp.c and ip6.h).
+    rules = []
+    versions = [(4, "ip", pool[2], "52:55:" + pool[2].packed.hex(":"))]
+    if ipv6:
+        versions.append((6, "ip6", "fd00::2", "52:56:00:00:00:02"))
+        rules.append(f'iifname "{TAP}" icmpv6 type nd-router-advert drop')
+    for version, family, address, next_mac in versions:
+        local = [str(ipaddress.ip_address(row["gateway"])) for row in network["subnets"]
+                 if ipaddress.ip_address(row["gateway"]).version == version]
+        if not local:
+            continue
+        command(*ns, "ip", f"-{version}", "route", "replace", "default", "via", str(address), "dev", bridge, "onlink")
+        command(*ns, "/usr/sbin/bridge", "fdb", "replace", next_mac, "dev", TAP, "master", "static")
+        rules.append(f'iifname != "{TAP}" ether daddr {mac} {family} daddr != {{ {", ".join(local)} }} ether daddr set {next_mac}')
+    config = "table bridge hp_uplink {\n chain route {\n type filter hook prerouting priority -200; policy accept;\n"
+    command(*ns, "/usr/sbin/nft", "-f", "-", data=config + "\n".join(rules) + "\n }\n}\n")
+
+
+def create(folder, network):
+    # The namespace holder owns the only write side of slirp's exit pipe.
+    # It tears down the uplink on normal cleanup and unexpected keeper exit.
+    reader, writer = os.pipe()
+    spare = None
+    try:
+        holder = background(["/usr/bin/unshare", "--net", "/usr/bin/sleep", "infinity"], writer)
+    except BaseException:
+        os.close(reader)
+        os.close(writer)
+        raise
+    try:
+        nsfile = f"/proc/{holder.pid}/ns/net"
+        for _ in range(250):
+            if os.stat(nsfile).st_ino != os.stat("/proc/self/ns/net").st_ino:
+                break
+            time.sleep(.01)
+        else:
+            raise RuntimeError("private bridge namespace did not start")
+        ns = ["/usr/bin/nsenter", "--net=" + nsfile]
+        bridge = network["network_interface"]
+        mac = "02:" + bytes.fromhex(network["id"][:10]).hex(":")
+        # Two independent process references preserve live links if a namespace
+        # holder is killed. Both retain slirp's exit pipe until final teardown.
+        spare = background([*ns, "/usr/bin/sleep", "infinity"], writer)
+        command(*ns, "ip", "link", "set", "lo", "up")
+        command(*ns, "ip", "link", "add", bridge, "address", mac, "type", "bridge")
+        for entry in network["subnets"]:
+            prefix = ipaddress.ip_network(entry["subnet"]).prefixlen
+            # This freshly created, isolated bridge owns its specified gateway.
+            # IPv6 must be ready for the first aardvark bind before any peer exists.
+            flags = ["nodad"] if ipaddress.ip_address(entry["gateway"]).version == 6 else []
+            command(*ns, "ip", "addr", "add", f'{entry["gateway"]}/{prefix}', "dev", bridge, *flags)
+        command(*ns, "ip", "link", "set", bridge, "mtu", str((network.get("options") or {}).get("mtu", 1500)), "up")
+        if not network["internal"]:
+            add_uplink(ns, network, nsfile, reader, folder, mac)
+        state = {"name": network["name"], "netns": os.stat(nsfile).st_ino,
+                 "keepers": [[proc.pid, birth(proc.pid)] for proc in (holder, spare)]}
+        temp = folder / "state.new"
+        temp.write_text(json.dumps(state))
+        temp.replace(folder / "state")
+    except BaseException:
+        for proc in (holder, spare):
+            if proc:
+                proc.terminate()
+                proc.wait()
+        raise
+    finally:
+        os.close(reader)
+        os.close(writer)
+
+
+class StaleNamespace(Exception):
+    pass
+
+
+def birth(pid):
+    # /proc/PID/stat field 22, after the potentially parenthesized comm.
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+
+
+@contextlib.contextmanager
+def namespace(folder):
+    state = json.loads((folder / "state").read_text())
+    with contextlib.ExitStack() as stack:
+        owners = []
+        nsfd = None
+        for pid, started in state["keepers"]:
+            try:
+                pidfd = os.pidfd_open(pid)
+                stack.callback(os.close, pidfd)
+                candidate = os.open(f"/proc/{pid}/ns/net", os.O_RDONLY)
+                stack.callback(os.close, candidate)
+                if birth(pid) != started or os.fstat(candidate).st_ino != state["netns"]:
+                    continue
+                owners.append(pidfd)
+                nsfd = candidate
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
+                continue
+        if nsfd is None:
+            raise StaleNamespace("the private bridge namespace has lost both holders")
+        if os.fstat(nsfd).st_ino == os.stat("/proc/self/ns/net").st_ino:
+            raise ValueError("refusing to configure the calling network namespace")
+        # Pin the namespace and process identities across native commands.
+        yield ["/usr/bin/nsenter", f"--net=/proc/{os.getpid()}/fd/{nsfd}"], owners
+
+
+def interface_names(namespace_path):
+    links = json.loads(command("/usr/bin/nsenter", "--net=" + namespace_path, "ip", "-j", "link"))
+    return {link["ifname"] for link in links}
+
+
+
+def wait_ipv6(namespace_path, interface):
+    # Unmanaged mode preserves normal duplicate-address detection on the veth.
+    # Return only after a short-lived first process can actually use IPv6.
+    for _ in range(100):
+        links = json.loads(command("/usr/bin/nsenter", "--net=" + namespace_path,
+                                   "ip", "-j", "-6", "address", "show", "dev", interface))
+        addrs = [addr for link in links for addr in link["addr_info"] if addr["scope"] == "global"]
+        if any(addr.get("dadfailed") for addr in addrs):
+            raise ValueError(f"IPv6 duplicate address detected on {interface}")
+        if addrs and all(not addr.get("tentative") for addr in addrs):
+            return
+        time.sleep(.05)
+    raise RuntimeError(f"IPv6 address on {interface} is still tentative")
+
+
+def managed_bridge(net):
+    opts = net.get("options") or {}
+    return (net["driver"] == "bridge" and opts.get("mode", "managed") == "managed"
+            and (net.get("ipam_options") or {}).get("driver", "host-local") == "host-local"
+            and "vlan" not in opts and "vrf" not in opts)
+
+
+def one_network(root, args, data, name, op):
+    net = data["network_info"][name]
+    ident = net["id"]
+    if re.fullmatch("[0-9a-f]{64}", ident) is None:
+        raise ValueError("invalid network ID")
+    folder = root / ident
+    one = {**data, "network_info": {name: net}, "networks": {name: data["networks"][name]}}
+    native = [NATIVE, *args]
+    native[-2] = op
+    # Delegate explicit unmanaged, custom IPAM, VLAN, VRF and non-bridge
+    # networks exactly as specified. Only regular Podman bridges need an uplink.
+    if not managed_bridge(net):
+        return command(*native, data=json.dumps(one))
+
+    if (folder / "state").is_file():
+        try:
+            with namespace(folder):
+                pass
+        except StaleNamespace:
+            # No signal is sent to stale or recycled PIDs. A surviving DNS
+            # daemon can still own the old bridge. Preserve it until its active
+            # containers have been removed to avoid splitting a network.
+            pidfile = folder / "aardvark-dns" / "aardvark.pid"
+            if pidfile.exists() and op == "setup":
+                try:
+                    dns_ns = os.stat(f"/proc/{int(pidfile.read_text().strip())}/ns/net").st_ino
+                except (FileNotFoundError, ProcessLookupError):
+                    dns_ns = None
+                if dns_ns == json.loads((folder / "state").read_text())["netns"]:
+                    raise ValueError("the private bridge lost its holders; remove its old containers before recreating it")
+            command("/usr/bin/rm", "-r", "--", str(folder))
+    if not (folder / "state").is_file():
+        if op == "teardown":
+            return ""
+        folder.mkdir(exist_ok=True, mode=0o700)
+        try:
+            create(folder, net)
+        except BaseException:
+            command("/usr/bin/rm", "-r", "--", str(folder))
+            raise
+    native[native.index("--config") + 1] = str(folder)
+    one["network_info"] = {name: {**net, "options": {**(net.get("options") or {}), "mode": "unmanaged"}}}
+    with namespace(folder) as (ns, owners):
+        device = data["networks"][name]["interface_name"]
+        existed = op == "setup" and device in interface_names(args[-1])
+        try:
+            result = command(*ns, *native, data=json.dumps(one))
+            if op == "setup" and net["ipv6_enabled"]:
+                wait_ipv6(args[-1], device)
+            return result
+        except (RuntimeError, ValueError) as error:
+            # Netavark 1.14 rolls back prior drivers, but its failing driver
+            # may already have created its veth. Do not remove a preexisting link.
+            if op == "setup" and not existed and device in interface_names(args[-1]):
+                native[-2] = "teardown"
+                try:
+                    command(*ns, *native, data=json.dumps(one))
+                except RuntimeError as cleanup:
+                    raise RuntimeError(f"{error}; rollback: {cleanup}") from error
+            raise
+        finally:
+            links = json.loads(command(*ns, "ip", "-j", "link", "show", "master", net["network_interface"]))
+            if all(link["ifname"] == TAP for link in links):
+                for pidfd in owners:
+                    with contextlib.suppress(ProcessLookupError):
+                        signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+                command("/usr/bin/rm", "-r", "--", str(folder))
+
+
+def main(args):
+    verbs = {"setup", "teardown", "update"}
+    op = next((arg for arg in args if arg in verbs), None)
+    if op is None or "--config" not in args:
+        os.execv(NATIVE, [NATIVE, *args])
+    root = Path(args[args.index("--config") + 1]) / "hashpass-bridges"
+    root.mkdir(exist_ok=True, parents=True, mode=0o700)
+    with (root / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if op == "update":
+            name = args[args.index(op) + 1]
+            for state in root.glob("*/state"):
+                if json.loads(state.read_text())["name"] == name:
+                    args[args.index("--config") + 1] = str(state.parent)
+                    with namespace(state.parent) as (ns, _):
+                        command(*ns, NATIVE, *args)
+                    return
+            os.execv(NATIVE, [NATIVE, *args])
+        payload = json.load(sys.stdin)
+        completed = []
+        report = {}
+        errors = []
+        for name in payload["network_info"]:
+            try:
+                result = one_network(root, args, payload, name, op)
+                if op == "setup":
+                    completed.append(name)
+                    report.update(json.loads(result))
+            except Exception as exc:
+                errors.append(str(exc))
+                if op == "setup":
+                    break
+        if ("--rootless=true" not in args and payload.get("port_mappings")
+                and (op == "teardown" or not errors)
+                and any(managed_bridge(net) for net in payload["network_info"].values())):
+            try:
+                from publish_ports import sync_ports
+                sync_ports(op, args[-1], payload)
+            except Exception as exc:
+                errors.append(str(exc))
+        if errors:
+            for previous in reversed(completed):
+                try:
+                    one_network(root, args, payload, previous, "teardown")
+                except Exception as rollback:
+                    errors.append(f"rollback {previous}: {rollback}")
+            raise RuntimeError("; ".join(errors))
+        if op == "setup":
+            print(json.dumps(report))
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Exception as error:
+        print(json.dumps({"error": str(error)}))
+        sys.exit(1)

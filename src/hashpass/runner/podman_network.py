@@ -15,7 +15,7 @@ from hashpass import machines
 from hashpass.lab.model import UPLINK_CIDR, UPLINK_DNS
 from hashpass.lab.runtime import _leader
 
-_MIN_PORT = 1024
+_MIN_HOST_PORT = 1024
 _MAX_PORT = 65535
 _MAPPING = re.compile(r"(?:[a-f0-9]{12,64}\s+)?\d+/(tcp|udp) -> 0\.0\.0\.0:(\d{1,5})")
 
@@ -24,32 +24,16 @@ def _published_ports(output: str, grade_port: int) -> set[tuple[str, int]]:
     ports = set()
     for line in output.splitlines():
         match = _MAPPING.fullmatch(line.strip())
-        if match and _MIN_PORT <= (port := int(match[2])) <= _MAX_PORT and port != grade_port:
+        if match and 0 < (port := int(match[2])) <= _MAX_PORT and port != grade_port:
             ports.add((match[1], port))
     return ports
-
-
-def _listeners(net: Path) -> set[tuple[str, int, str]]:
-    """Keep the inode so a new socket reusing a previous port triggers a new Podman query."""
-    result = set()
-    for table in ("tcp", "tcp6", "udp", "udp6"):
-        proto = table.removesuffix("6")
-        try:
-            lines = (net / table).read_text().splitlines()[1:]
-        except (FileNotFoundError, ProcessLookupError):  # IPv6 disabled, or console powered off
-            continue
-        for line in lines:
-            fields = line.split()
-            addr, number = fields[1].split(":")
-            if fields[7] == "1000" and fields[3] == ("0A" if proto == "tcp" else "07") and int(addr, 16) == 0:
-                result.add((proto, int(number, 16), fields[9]))
-    return result
 
 
 def _guest_ports(machine: str, grade_port: int) -> set[tuple[str, int]] | None:
     try:
         found = subprocess.run(["sudo", "machinectl", "shell", f"student@{machine}",
-                                "/usr/bin/podman", "port", "--all"], stdin=subprocess.DEVNULL,
+                                "/usr/bin/podman", "--remote", "--url", "unix:///run/docker.sock",
+                                "port", "--all"], stdin=subprocess.DEVNULL,
                                capture_output=True, text=True, errors="replace", check=False, timeout=10)
     except subprocess.TimeoutExpired:  # an emulated guest can be busy building an image
         return None
@@ -73,17 +57,32 @@ def _sync(path: Path, forwarded: dict, ports: set[tuple[str, int]], warned: set)
     for key in forwarded.keys() - ports:
         if "return" in _api(path, "remove_hostfwd", id=forwarded[key]):
             del forwarded[key]
+    warned.intersection_update(ports)
     for proto, port in ports - forwarded.keys():
-        reply = _api(path, "add_hostfwd", proto=proto, host_addr="127.0.0.1", host_port=port, guest_port=port)
         key = (proto, port)
+        host_port = port
+        kwargs = {"proto": proto, "host_addr": "127.0.0.1", "guest_port": port}
+        reply = _api(path, "add_hostfwd", **kwargs, host_port=port) if port >= _MIN_HOST_PORT else {}
+        if port < _MIN_HOST_PORT or "slirp_add_hostfwd failed" in reply.get("error", {}).get("desc", ""):
+            # slirp requires a nonzero port. If another process claims this
+            # ephemeral port first, the next poll chooses a new one.
+            try:
+                with socket.socket(type=socket.SOCK_STREAM if proto == "tcp" else socket.SOCK_DGRAM) as probe:
+                    probe.bind(("127.0.0.1", 0))
+                    host_port = probe.getsockname()[1]
+                reply = _api(path, "add_hostfwd", **kwargs, host_port=host_port)
+            except OSError:
+                reply = {"error": {}}
         if "return" in reply:
             forwarded[key] = reply["return"]["id"]
+            address = f"127.0.0.1:{host_port}"
+            location = f"http://{address}/ (для HTTP)" if proto == "tcp" else address
+            print(f"HashPass: порт {proto.upper()} {port} доступен на компьютере по адресу {location}",
+                  file=sys.stderr, flush=True)
         elif "error" in reply and key not in warned:
             warned.add(key)
-            hint = f"Для HTTP выполните curl http://localhost:{port}/ в учебной консоли." if proto == "tcp" else "Проверьте сервис внутри учебной консоли."
-            print(f"HashPass: порт {proto.upper()} 127.0.0.1:{port} на компьютере недоступен для просмотра. "
-                  f"Там может отвечать другое приложение. {hint}",
-                  file=sys.stderr, flush=True)
+            print(f"HashPass: не удалось открыть локальный порт для {proto.upper()} {port}. "
+                  "Следующая попытка — через несколько секунд.", file=sys.stderr, flush=True)
 
 
 def _stop_nspawn(proc: subprocess.Popen, name: str) -> None:
@@ -114,32 +113,19 @@ def _stop_helper(helper: subprocess.Popen, name: str) -> None:
         _stop_nspawn(helper, name)
 
 
-def _confirmed(listeners: set, previous: set, published: set | None) -> set:
-    if published is None:
-        return listeners & previous  # transient failure: retain only the same kernel sockets
-    return {entry for entry in listeners if entry[:2] in published}
-
-
-def _preview(console: subprocess.Popen, helper: subprocess.Popen, *, machine: str, grade_port: int,  # noqa: PLR0913
-             net: Path, api: Path) -> None:
-    previous = set()
-    confirmed = set()
+def _preview(console: subprocess.Popen, helper: subprocess.Popen, *, machine: str, grade_port: int,
+             api: Path | None) -> None:
     forwarded = {}
     warned = set()
-    refresh = 0.0
     while console.poll() is None:
         if helper.poll() is not None:
             msg = "Сетевой помощник slirp4netns завершился до выхода из консоли"
             raise RuntimeError(msg)
-        listeners = _listeners(net)
-        if listeners != previous or (listeners and time.monotonic() >= refresh):
-            previous = listeners
-            published = _guest_ports(machine, grade_port) if listeners else set()
-            confirmed = _confirmed(listeners, confirmed, published)
-            # During startup the socket can appear before the port mapping.
-            refresh = time.monotonic() + (30 if published is not None and confirmed == listeners else 2)
-        _sync(api, forwarded, {entry[:2] for entry in confirmed}, warned)
-        time.sleep(0.5)
+        if api is not None:
+            # Netavark also publishes with NAT and may create no listening socket.
+            # Withdraw unconfirmed forwards if the engine is unavailable.
+            _sync(api, forwarded, _guest_ports(machine, grade_port) or set(), warned)
+        time.sleep(2 if api is not None else 0.5)
 
 
 def run_podman_console(argv: list[str], machine: str, base: Path, grade_port: int) -> int:
@@ -169,6 +155,7 @@ def run_podman_console(argv: list[str], machine: str, base: Path, grade_port: in
         leader = Path(f"/proc/{os.getpid()}/fd/{proc_fd}")
         name = machines.helper_name()
         log = stack.enter_context(tempfile.TemporaryFile())
+        api = None if os.environ.get("HASHPASS_NO_PORT_PREVIEW") == "1" else control / "api"
         helper = subprocess.Popen([
             "sudo", "systemd-nspawn", "-q", "--console=pipe", "--register=yes", "-M", name,
             "--read-only", "--drop-capability=all", "--no-new-privileges=yes", "--bind=/dev/net/tun",
@@ -176,10 +163,11 @@ def run_podman_console(argv: list[str], machine: str, base: Path, grade_port: in
             f"--bind-ro={leader}/ns/net:/run/netns/console", f"--bind={control}:/run/hp-net",
             "-D", str(base), "/bin/sh", "-c", 'umask 000; exec "$@"', "sh", "/usr/bin/slirp4netns",
             "--configure", "--disable-host-loopback", f"--cidr={UPLINK_CIDR}", "--netns-type=path",
-            "--exit-fd=0", "--userns-path=/run/netns/owner", "--api-socket=/run/hp-net/api", "/run/netns/console", "tap0",
+            "--exit-fd=0", "--userns-path=/run/netns/owner",
+            *(["--api-socket=/run/hp-net/api"] if api is not None else []), "/run/netns/console", "tap0",
         ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
         try:
-            _preview(console, helper, machine=machine, grade_port=grade_port, net=leader / "net", api=control / "api")
+            _preview(console, helper, machine=machine, grade_port=grade_port, api=api)
         except RuntimeError as exc:
             # Keep normal slirp diagnostics out of the student's terminal; show the cause on failure.
             log.seek(max(0, log.tell() - 1500))
