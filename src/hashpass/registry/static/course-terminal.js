@@ -9,13 +9,15 @@
     unfinished: ['↩', 'Вы вышли до решения', 'Задание можно открыть снова со страницы курса.'],
     unconfirmed: ['…', 'Задание выполнено', 'Пул пока не подтвердил зачёт. Проверьте прогресс в курсе.'],
     unavailable: ['×', 'Задание недоступно', 'Проверьте доступность задания на странице курса.'],
+    missing: ['!', 'Консоль недоступна', 'Сервер не нашёл ttyd. Сообщите администратору пула.'],
+    startup: ['!', 'Консоль недоступна', 'Не удалось открыть веб-терминал. Сообщите администратору пула.'],
     error: ['!', 'Не удалось завершить попытку', 'Вернитесь в курс и откройте задание снова.']
   };
   function finish(outcome) {
     if (!result.hidden) return;
     const [icon, title, description] = outcomes[outcome];
     panel.dataset.state = outcome;
-    status.textContent = 'Сеанс завершён';
+    status.textContent = ['missing', 'startup'].includes(outcome) ? 'Сеанс не начался' : 'Сеанс завершён';
     result.querySelector('.result-icon').textContent = icon;
     document.querySelector('#outcome').textContent = title;
     document.querySelector('#description').textContent = description;
@@ -28,7 +30,7 @@
     const doc = frame.contentDocument;
     if (!doc || doc.URL === 'about:blank') return;
     const title = doc.querySelector('title');
-    if (!title) { finish('error'); return; }
+    if (!title) { finish(doc.body?.dataset.terminalError === 'missing' ? 'missing' : 'startup'); return; }
     // ttyd mirrors xterm's OSC 2 title, followed by its own process title.
     const marker = 'hashpass.' + frame.dataset.run + '.';
     function changed() {

@@ -359,16 +359,26 @@ a.item-card:hover{transform:translateY(-1px)}
 .terminal-launch:hover,.task-launch[open]>summary{color:var(--text);background:var(--surface2)}
 .has-terminal{position:relative}
 .has-terminal .item-head{padding-inline-end:32px}
-.card-launch{position:absolute;inset:10px 10px auto auto;width:auto;padding-inline:9px;max-width:calc(100% - 20px);
-  font-size:13px;font-weight:600;transition:background-color .16s,color .16s}
-.card-launch span{max-width:0;white-space:nowrap;overflow:hidden;transition:max-width .18s,padding .18s}
-.has-terminal:focus-within .card-launch{color:var(--accent-ink);background:var(--accent)}
-.has-terminal:focus-within .card-launch span{max-width:14em;padding-inline-start:7px}
+.launch-slot{position:relative;flex:none;width:36px;height:36px;margin-inline-start:auto}
+.card-launch{--target:36px;position:absolute;inset:10px 10px auto auto;width:max-content;height:var(--target);
+  gap:8px;padding-inline:12px calc((var(--target) - 18px)/2);font-size:13px;font-weight:600;
+  clip-path:inset(0 0 0 calc(100% - var(--target)) round var(--radius-sm));
+  transition:clip-path .22s cubic-bezier(.2,.7,.3,1),background-color .18s,color .18s}
+.launch-slot>.card-launch{inset:0 0 auto auto}
+.card-launch span{white-space:nowrap;opacity:0;transition:opacity .15s}
+:is(.has-terminal,.titem):focus-within .card-launch{color:var(--accent-ink);background:var(--accent);
+  clip-path:inset(0 round var(--radius-sm))}
+:is(.has-terminal,.titem):focus-within .card-launch span{opacity:1}
+.card-launch:focus-visible{outline-offset:-3px;outline-color:currentColor}
 @media(hover:hover){
-  .has-terminal:hover .card-launch{color:var(--accent-ink);background:var(--accent)}
-  .has-terminal:hover .card-launch span{max-width:14em;padding-inline-start:7px}
+  :is(.has-terminal,.titem):hover .card-launch{color:var(--accent-ink);background:var(--accent);
+    clip-path:inset(0 round var(--radius-sm))}
+  :is(.has-terminal,.titem):hover .card-launch span{opacity:1}
 }
-@media(pointer:coarse){.terminal-launch,.menu.task-launch>summary{min-width:44px;min-height:44px}}
+@media(pointer:coarse){
+  .card-launch{--target:44px}
+  .launch-slot,.menu.task-launch>summary{width:44px;height:44px}
+}
 @media(prefers-reduced-motion:reduce){.card-launch,.card-launch span{transition:none}}
 .repo-head .task-launch{position:static}
 .task-launch .menu-list{width:min(320px,100%);margin:0}

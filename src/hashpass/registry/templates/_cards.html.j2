@@ -36,8 +36,8 @@
 {% if solved is defined %}<span class='pill sm{% if solved %} ok{% endif %}'>{{ 'Решено' if solved else 'Не решено' }}</span>{% endif %}
 {%- endmacro %}
 
-{% macro terminal_launch(course, ref, card=false) -%}
-<a class='terminal-launch{% if card %} card-launch{% endif %}' href='/c/{{ course }}/terminal/{{ ref | ref_url }}/' target='_blank' rel='opener' aria-label='Запустить в терминале {{ ref }}' title='Запустить в терминале'>{{ icon('task') }}{% if card %}<span>Запустить в терминале</span>{% endif %}</a>
+{% macro terminal_launch(course, ref) -%}
+<a class='terminal-launch card-launch' href='/c/{{ course }}/terminal/{{ ref | ref_url }}/' target='_blank' rel='opener' aria-label='Запустить в терминале {{ ref }}' title='Запустить в терминале'><span>Запустить в терминале</span>{{ icon('task') }}</a>
 {%- endmacro %}
 
 {% macro repo_card(r) -%}
@@ -48,7 +48,7 @@
 {% if r.role %}<span class='pill author sm'>{{ r.role_ru or r.role }}</span>{% endif %}
 {% if r.fork_of %}<span class='pill sm'>форк {{ r.fork_of }}</span>{% endif %}
 </div>
-{% if r.terminal %}{{ terminal_launch(r.terminal[0], r.terminal[1], true) }}{% endif %}
+{% if r.terminal %}{{ terminal_launch(r.terminal[0], r.terminal[1]) }}{% endif %}
 <a class='item-title mono stretched' href='/web/image/{{ r.tags[0].ref | ref_url }}'>{{ r.name }}</a>
 {% if r.about %}<p class='sub small clamp'>{{ r.about }}</p>{% else %}<p class='sub small dim'>без описания</p>{% endif %}
 <p class='small dim item-when'>обновлено {{ ts(r.updated or (r.tags | map(attribute="at") | max)) }}</p>

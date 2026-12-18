@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from flask import Flask, Response, abort, g, request, url_for
+from flask import Flask, Response, abort, current_app, g, request, url_for
 
 from hashpass.registry.access import can
 from hashpass.registry.courses import Course, task_waiting
@@ -134,8 +134,12 @@ class CourseTerminal:
                 run=secrets.token_hex(16)), mimetype="text/html")
         try:
             return Response(_index(), mimetype="text/html")
-        except OSError:
-            return Response("Терминал недоступен. Проверьте установку ttyd на сервере.", status=503)
+        except OSError as exc:
+            current_app.logger.exception("Cannot load ttyd frontend")
+            missing = isinstance(exc, FileNotFoundError) and exc.filename == "ttyd"
+            reason = "missing" if missing else "startup"
+            return Response(f'<body data-terminal-error="{reason}">Терминал недоступен.</body>',
+                            status=HTTPStatus.SERVICE_UNAVAILABLE, mimetype="text/html")
 
     @staticmethod
     def token(**_route: str) -> dict:

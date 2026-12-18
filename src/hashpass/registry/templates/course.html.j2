@@ -265,7 +265,6 @@
 {% set rp = t.revision.rpartition('_v') %}<span class='tref has-tip'><a class='mono ref' href='/web/image/{{ t.revision | ref_url }}' aria-describedby='tip-{{ loop.index }}-{{ b.id }}'>{{ rp[0] }}</a> <span class='pill sm ver'>версия {{ rp[2] }}</span>{% if t.at %} <span class='small dim'>обновлено {{ ago(t.at) }}</span>{% endif %}
 <span class='tip card' role='tooltip' id='tip-{{ loop.index }}-{{ b.id }}'><span class='kind kind-task'>{{ icon('task') }} задание</span><b class='mono'>{{ rp[0] }}</b><span class='sub small'>{{ t.about or 'без описания' }}</span><a class='small' href='/web/image/{{ t.revision | ref_url }}'>открыть задание →</a></span></span>
 {{ task_mark(t.solved) }}
-{% if t.web_run %}{{ terminal_launch(c.ref, t.ref) }}{% endif %}
 {% if t.has_wiki %}<a class='small' href='/web/wiki/{{ t.repo }}' title='теория задания'>wiki</a>{% endif %}
 {% if t.hidden %}<span class='pill closed sm'>скрыто</span>{% endif %}
 {% if t.needs and may.content %}{% set own = t.needs | reject('equalto', t.after) | list %}
@@ -274,6 +273,7 @@
 {% elif t.waiting_for %}<span class='pill warn sm'>🔒 откроется, когда решите: {% for n in t.waiting_for %}«{{ n }}»{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
 {% if t.latest and t.latest > t.n %}<span class='pill warn sm'>есть версия {{ t.latest }}</span>{% endif %}
 <span class='sp'></span>
+{% if t.web_run %}<span class='launch-slot'>{{ terminal_launch(c.ref, t.ref) }}</span>{% endif %}
 {% if may.edit %}<span class='row-tools'>
 <button type='button' class='icon-btn' data-move='up' aria-label='Выше' title='Выше (Alt+↑)'><svg viewBox='0 0 24 24' width='18' height='18' aria-hidden='true'><path d='M18 15l-6-6-6 6'/></svg></button>
 <button type='button' class='icon-btn' data-move='down' aria-label='Ниже' title='Ниже (Alt+↓)'><svg viewBox='0 0 24 24' width='18' height='18' aria-hidden='true'><path d='M6 9l6 6 6-6'/></svg></button>

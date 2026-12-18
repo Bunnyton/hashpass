@@ -335,6 +335,7 @@ def test_home_card_launches_an_accessible_course(pool: _Courses) -> None:
         html = _page(kid, pool.url + path)[1]
         assert f"href='{public}'" in html and "Запустить в терминале" in html
         assert "Открыть в браузере</a>" not in html
+        assert "<span>Запустить в терминале</span>" in html
     detail = _page(kid, pool.url + "/web/image/bob/git-init:1_v1")[1]
     assert f"href='{public}'" in detail and "Запустить в браузере" in detail
     assert "У себя в терминале" in detail and "hashpass run bob/git-init:1</code>" in detail
@@ -355,3 +356,17 @@ def test_task_page_offers_the_revision_it_displays(pool: _Courses) -> None:
     assert "hashpass run bob/git-init:1_v1</code>" in old
     latest = _page(kid, pool.url + "/web/image/bob/git-init:1_v2")[1]
     assert "Запустить в браузере" in latest
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+@pytest.mark.parametrize(("error", "reason"), [(FileNotFoundError(2, "missing", "ttyd"), "missing"),
+                                               (OSError("socket not ready"), "startup")])
+def test_terminal_startup_failure(pool: _Courses, monkeypatch: pytest.MonkeyPatch, error: OSError, reason: str) -> None:
+    def failed_index() -> bytes:
+        raise error
+
+    monkeypatch.setattr("hashpass.registry.course_terminal._index", failed_index)
+    status, page = _page(_browser(pool, "kid"), pool.url + "/c/bob/linux/terminal/bob/git-init:1/?run=abc")
+    assert status == HTTPStatus.SERVICE_UNAVAILABLE
+    assert f'data-terminal-error="{reason}"' in page
