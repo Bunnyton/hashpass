@@ -1,7 +1,9 @@
 """hashpass student CLI: register/login on the pool, pull tasks, run them (no authoring)."""
 import argparse
+import os
 import sys
 from collections.abc import Sequence
+from typing import NoReturn
 
 from hashpass import cli, my_courses, uninstall, version
 from hashpass.architecture import SUPPORTED_ARCHES, current_arch, target_arch
@@ -10,6 +12,8 @@ from hashpass.pool import POOL_URL
 from hashpass.sudo import ensure_sudo
 
 _NEEDS_SUDO = (None, "run", "pull")   # these unpack/run containers via `sudo …`
+
+_MAX_PORT = 65535
 
 
 class _ShowVersion(argparse.Action):
@@ -46,6 +50,9 @@ def build_parser() -> argparse.ArgumentParser:
                                        "другой образ — без зачёта")
     p_run.add_argument("task", help="номер в курсе (напр. 1) или ref (имя:тег)")
     p_run.add_argument("registry", nargs="?", help=argparse.SUPPRESS)
+    p_web = sub.add_parser("web-run", help="открыть одно задание курса в браузере через ttyd")
+    p_web.add_argument("task", metavar="номер", help="номер задания в текущем курсе")
+    p_web.add_argument("--port", type=int, default=7681, help="порт на 127.0.0.1 (по умолчанию 7681)")
     p_sol = sub.add_parser("solution", help="показать своё решение задания (команды и вывод)")
     p_sol.add_argument("task", help="номер из каталога (напр. 1) или ref (имя:версия)")
     p_search = sub.add_parser("search", help="найти курсы, задания и образы — на пуле и здесь: hashpass search git")
@@ -63,9 +70,28 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _web_run(task: str, port: int) -> NoReturn:
+    if not task.isascii() or not task.isdecimal():
+        msg = "Укажите номер задания в текущем курсе"
+        raise ValueError(msg)
+    if not 1 <= port <= _MAX_PORT:
+        msg = f"Укажите порт в диапазоне 1–{_MAX_PORT}"
+        raise ValueError(msg)
+    # On disconnect SIGINT lets the course runner unwind and clean up its machine and overlay.
+    argv = ["ttyd", "-i", "127.0.0.1", "-p", str(port), "-W", "-O", "-m", "1", "-s", "SIGINT",
+            "--", sys.executable, "-m", "hashpass", "--no-update", "run", task]
+    try:
+        os.execvp("ttyd", argv)  # noqa: S606 — fixed executable, no shell
+    except FileNotFoundError as exc:
+        msg = "Установите ttyd на сервере и добавьте его в PATH"
+        raise RuntimeError(msg) from exc
+
+
 def _dispatch(env: cli.Home, args: argparse.Namespace) -> int:   # noqa: PLR0911, PLR0912, C901
     """Route a parsed student sub-command (no sub-command → pool home: pull + list)."""
     command = args.command
+    if command == "web-run":
+        _web_run(args.task, args.port)
     if command == "uninstall":                    # before the local pool starts or courses load
         return uninstall.run(yes=args.yes)
     if isinstance(env, cli.Home) and command not in ("serve", "migrate-courses"):

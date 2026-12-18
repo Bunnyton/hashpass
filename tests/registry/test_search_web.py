@@ -3,6 +3,7 @@ import re
 
 import pytest
 
+from hashpass.registry.progress_store import ProgressStore
 from tests.registry.test_course_api import _Courses
 from tests.registry.test_course_web import _browser, _page
 from tests.registry.test_course_web import pool as pool  # noqa: PLC0414  (fixture)
@@ -76,3 +77,23 @@ def test_the_client_searches_tasks_and_images_through_the_api(pool: _Courses) ->
     assert "bob/git-init" in names and "bob/solo" not in names              # a private image stays hidden
     assert names["bob/git-init"]["task"] is True and names["bob/git-init"]["tags"][0]["ref"] == "bob/git-init:1_v1"
     assert [r["name"] for r in RemoteRegistry(pool.url).repos("solo", token=pool.tok["bob"])] == ["bob/solo"]
+
+
+@pytest.mark.tier1
+def test_personal_task_marks_in_course_and_catalog(pool: _Courses) -> None:
+    pool.push("bob/git-init", "2", image="two", task="t2")
+    progress = ProgressStore(pool.r.store.root / "progress")
+    progress.record("kid", "bob/git-init:1", status="passed", ts="t")
+    progress.record("kid", "bob/git-init:2", status="failed", ts="t")
+    for viewer in ("kid", "max", None):
+        browser = _browser(pool, viewer)
+        course = _page(browser, f"{pool.url}/c/bob/linux")[1]
+        catalog = _page(browser, f"{pool.url}/?type=tasks")[1]
+        if viewer is None:
+            assert "Не решено" not in course + catalog and ">Решено<" not in course + catalog
+            continue
+        mark = "Решено" if viewer == "kid" else "Не решено"
+        assert f">{mark}<" in course
+        for tag, expected in (("1", mark), ("2", "Не решено")):
+            chip = catalog.split(f"тег {tag}, последняя версия", 1)[1].split("</a>", 1)[0]
+            assert f">{expected}<" in chip

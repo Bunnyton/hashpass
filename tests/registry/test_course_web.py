@@ -2,6 +2,7 @@
 import http.cookiejar
 import urllib.parse
 import urllib.request
+from http import HTTPStatus
 from pathlib import Path
 
 import pytest
@@ -286,3 +287,25 @@ def test_the_owner_hides_and_moves_tasks_in_place(pool: _Courses) -> None:
     block = pool.call("GET", "/courses/bob/linux", "bob")[1]["blocks"][0]["id"]
     code, body = pool.call("PUT", f"/courses/bob/linux/blocks/{block}", "bob", {"open": False})
     assert code == 200 and body["rev"] == rev + 1  # noqa: PLR2004
+
+
+@pytest.mark.tier1
+def test_course_terminal_follows_task_access(pool: _Courses, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = "/c/bob/linux/terminal/bob/git-init:1/"
+    monkeypatch.delenv("HASHPASS_WEB_TERMINAL", raising=False)
+    assert path not in _page(_browser(pool, "kid"), f"{pool.url}/c/bob/linux")[1]
+    assert _page(_browser(pool, "kid"), pool.url + path)[0] == HTTPStatus.NOT_FOUND
+    monkeypatch.setenv("HASHPASS_WEB_TERMINAL", "1")
+    for user in ("kid", "max"):
+        html = _page(_browser(pool, user), f"{pool.url}/c/bob/linux")[1]
+        link = next(tag for tag in html.split("<a ") if f"href='{path}'" in tag.split(">")[0])
+        assert "target='_blank'" in link.split(">")[0]
+    _, terminal = _page(_browser(pool, "kid"), pool.url + path)
+    assert "Вернуться к курсу" in terminal and "exit" in terminal
+    assert path not in _page(_browser(pool, None), f"{pool.url}/c/bob/linux")[1]
+    assert _page(_browser(pool, None), pool.url + path)[0] == HTTPStatus.UNAUTHORIZED
+    assert _page(_browser(pool, "kid"), pool.url + path.replace("linux", "closed"))[0] == HTTPStatus.NOT_FOUND
+    assert _page(_browser(pool, "kid"), pool.url + path.replace("git-init", "else"))[0] == HTTPStatus.NOT_FOUND
+    pool.call("PUT", "/courses/bob/linux/tasks/bob/git-init:1", "bob", {"hidden": True})
+    assert path not in _page(_browser(pool, "kid"), f"{pool.url}/c/bob/linux")[1]
+    assert _page(_browser(pool, "kid"), pool.url + path)[0] == HTTPStatus.NOT_FOUND

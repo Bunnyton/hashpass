@@ -1,0 +1,36 @@
+:root {
+  color-scheme: dark;
+  --canvas: #0c1218;
+  --console: #101820;
+  --line: #2a3843;
+  --muted: #a4b3be;
+  --mint: #89dec9;
+  font: 15px/1.5 system-ui, sans-serif;
+  background: var(--canvas);
+  color: #edf3f4;
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+header, main { width: min(96rem, 100%); margin: auto; padding-inline: clamp(14px, 4vw, 72px) }
+header { display: flex; align-items: center; gap: 20px; min-height: 60px; border-bottom: 1px solid var(--line) }
+.brand { display: flex; align-items: center; font-weight: 750; letter-spacing: -.04em; font-size: 19px }
+.brand span, .result-icon { color: var(--mint) }
+.mark { margin-right: 9px; font: bold 18px monospace; letter-spacing: -3px; border: 1px solid #375951; border-radius: 6px; padding: 1px 8px 3px 4px }
+.course { color: var(--muted); overflow-wrap: anywhere; border-left: 1px solid var(--line); padding-left: 18px }
+main { height: calc(100dvh - 60px); min-height: 330px; display: flex; flex-direction: column; padding-block: clamp(10px, 2.5vh, 30px) 12px }
+h1 { margin: 0 0 .55em; font: 600 clamp(17px, 2.6vw, 30px)/1.25 ui-monospace, monospace; overflow-wrap: anywhere }
+.console { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--console); box-shadow: 0 8px 32px #0003 }
+.bar { display: flex; align-items: center; gap: 9px; padding: 7px 16px; background: #19242d; border-bottom: 1px solid var(--line); font-size: 13px; color: #c4d2d9 }
+.lamp { width: 7px; height: 7px; border-radius: 50%; background: var(--muted) }
+.console[data-state=active] .lamp, .console[data-state=passed] .lamp { background: var(--mint) }
+iframe { flex: 1; min-height: 0; width: 100%; padding: 6px; border: 0 }
+footer { display: flex; flex-wrap: wrap; gap: 5px 25px; padding-top: 10px; font-size: 12px; color: var(--muted) }
+kbd { font: 12px ui-monospace, monospace; background: #19242d; border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; color: #e6eff3 }
+#result { flex: 1; display: grid; place-items: center; text-align: center; padding: 12px; overflow: auto }
+[hidden], #result[hidden] { display: none }
+.result-icon { display: inline-grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: #21332f; font: 24px ui-monospace, monospace }
+h2 { margin: 12px 0 4px; font-size: clamp(20px, 3vw, 30px) }
+p { color: var(--muted); margin: 0 0 20px }
+#return { display: inline-flex; gap: 16px; align-items: center; padding: 9px 16px; background: var(--mint); color: #102620; font-weight: 650; border-radius: 7px; text-decoration: none }
+#return:hover { background: #aff2df }
+a:focus-visible { outline: 2px solid white; outline-offset: 4px }

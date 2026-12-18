@@ -77,6 +77,12 @@ hashpass push <логин>/showcase:1 --task 1 --title "Первое задан�
 - Scoped passwordless sudo на: `mount`, `umount`, `systemd-nspawn`, `rsync`, `tar`, `machinectl`.
 - Пул (`hashpass serve`) — Flask + Jinja2 (сервер werkzeug, threaded WSGI); за TLS/публичный
   адрес отвечает reverse-proxy оператора либо `--tls-cert/--tls-key` (или `--tls-self-signed`).
+- Чтобы проходить лабы прямо из курса, установите `ttyd` на учебном хосте и запустите
+  `HASHPASS_WEB_TERMINAL=1 hashpass serve`. Кнопка «Открыть в браузере» появится у всех
+  вошедших пользователей возле доступных им заданий. Зачёт записывается на аккаунт ученика.
+  Лабы выполняются на самом хосте пула через `systemd-nspawn`, поэтому этот режим рассчитан
+  на хост с доверенными образами и заданиями. Для reverse proxy включите WebSocket Upgrade.
+  При прямом TLS укажите в `HASHPASS_TERMINAL_POOL_URL` адрес пула с именем из сертификата.
 - Клиент студента (`hashpass`) — `textual` для полноэкранного меню (при обычном текстовом стандарте
   ввода-вывода откатывается на построчный режим). Обе зависимости ставит pip при установке.
 

@@ -282,6 +282,8 @@ class CourseApi:
                 row = {"repo": task["repo"], "tag": task["tag"], "ref": f"{task['repo']}:{task['tag']}",
                        "n": n, "revision": f"{task['repo']}:{task['tag']}_v{n}",
                        "at": rev.at if rev else ""}       # when this version was pushed
+                if user:
+                    row["solved"] = row["ref"] in passed
                 if staff or task.get("added_by") == user:
                     row |= {"pinned": task.get("pinned", False), "hidden": task.get("hidden", False),
                             "latest": latest, "added_by": task.get("added_by", "")}

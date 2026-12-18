@@ -138,6 +138,12 @@ class SearchWeb:
 
     def _found(self, user: str | None, role: str | None, q: str) -> dict[str, list[dict]]:
         repos = self.repos(user, q)
+        if user:
+            passed = self.server.passed_refs(user)
+            for repo in repos:
+                for tag in repo["tags"]:
+                    if tag["task"]:
+                        tag["solved"] = f"{repo['name']}:{tag['tag']}" in passed
         return {"users": self._users(q), "courses": self._courses(user, role, q),
                 "tasks": [r for r in repos if r["task"]], "images": [r for r in repos if not r["task"]],
                 "wiki": self.wikis(user, q)}

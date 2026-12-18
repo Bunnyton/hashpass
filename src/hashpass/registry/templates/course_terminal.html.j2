@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ ref }} · Терминал HashPass</title>
+  <link rel="stylesheet" href="/static/course-terminal.css">
+  <script defer src="/static/course-terminal.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true">›_</span>hash<span>pass</span></div>
+    <span class="course">{{ course }}</span>
+  </header>
+  <main>
+    <div class="heading"><h1>{{ ref }}</h1></div>
+    <section class="console" aria-label="Терминал задания">
+      <div class="bar"><span class="lamp" aria-hidden="true"></span><span id="state" role="status">Подключение…</span></div>
+      <iframe title="Консоль задания" data-run="{{ run }}" src="?run={{ run }}"></iframe>
+      <section id="result" aria-labelledby="outcome" hidden>
+        <div>
+          <span class="result-icon" aria-hidden="true"></span>
+          <h2 id="outcome"></h2>
+          <p id="description"></p>
+          <a id="return" href="{{ course_url }}">Вернуться к курсу <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+    </section>
+    <footer><span><kbd>Ctrl</kbd> + <kbd>C</kbd> пропустить теорию или прервать команду</span>
+      <span><kbd>exit</kbd> завершить попытку</span></footer>
+  </main>
+</body>
+</html>
