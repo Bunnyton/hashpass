@@ -3802,6 +3802,14 @@ def make_server(store: ImageStore, users: UserStore, secret: bytes, *,   # noqa:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind((host, port))
+    pool.terminal_certificate = None
+    if web_terminal and ssl_context:
+        # A fullchain may include intermediates or even a private key. Pass only the leaf.
+        pem = re.search(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", certfile.read_bytes(), re.DOTALL)
+        if pem is None:
+            msg = "No PEM certificate in the pool TLS certificate file"
+            raise ValueError(msg)
+        pool.terminal_certificate = pem[0].decode("ascii")
     in_flight = InFlight(pool.app)
     server = _wsgi_make_server(host, port, in_flight, threaded=True, ssl_context=ssl_context,
                                request_handler=_HandshakeInWorker if ssl_context else None)
@@ -3809,13 +3817,12 @@ def make_server(store: ImageStore, users: UserStore, secret: bytes, *,   # noqa:
         # Accepted sockets are handed to the worker thread UN-handshaken; _HandshakeInWorker
         # finishes them there (see its docstring) -- the accept loop never waits on a client.
         server.socket.do_handshake_on_connect = False
-    # Worker credentials only go to this listener (or the operator's canonical TLS URL).
+    # Derive the worker destination from the bound socket, independently of HTTP headers.
     address, actual_port = server.server_address[:2]
     local_host = "127.0.0.1" if address == "0.0.0.0" else address  # noqa: S104 (bound address)
     if ":" in local_host:
         local_host = "[::1]" if local_host == "::" else f"[{local_host}]"
-    pool.terminal_pool_url = os.environ.get("HASHPASS_TERMINAL_POOL_URL") or (
-        f"{'https' if ssl_context else 'http'}://{local_host}:{actual_port}")
+    pool.terminal_pool_url = f"{'https' if ssl_context else 'http'}://{local_host}:{actual_port}"
     server.pool = pool         # let callers/tests reach the state directly (matches the old attrs)
     server.idle = in_flight.idle   # no response still being sent (self-update waits for this)
     return server

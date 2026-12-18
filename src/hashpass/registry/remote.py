@@ -62,17 +62,30 @@ def _build_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(*handlers)
 
 
-class _PublicRedirect(urllib.request.HTTPRedirectHandler):
+class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
     @override
     def redirect_request(self, req, fp, code, msg, headers, newurl) -> urllib.request.Request | None:
         target = urllib.parse.urlsplit(newurl)
-        if target.scheme != "https" or target.netloc != urllib.parse.urlsplit(POOL_URL).netloc:
+        if target.scheme != "https" or target.netloc != urllib.parse.urlsplit(req.full_url).netloc:
             raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_PUBLIC = urllib.request.build_opener(urllib.request.ProxyHandler({}), _PublicRedirect())
+_PUBLIC = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirect())
 _DIRECT = _build_opener()
+_terminal_openers: dict[str, urllib.request.OpenerDirector] = {}
+
+
+def trust_terminal_listener(url: str, certificate: str) -> None:
+    """In a terminal worker, authenticate the local listener using its own leaf certificate."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    # The socket address can be loopback while the certificate names a public domain.
+    # Trust only the leaf supplied by the launching server, never the system CA set here.
+    context.load_verify_locations(cadata=certificate)
+    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    context.check_hostname = False
+    _terminal_openers[url] = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _SameOriginRedirect(), urllib.request.HTTPSHandler(context=context))
 
 
 def _not_found_error(exc: urllib.error.HTTPError, ref: str) -> RuntimeError | None:
@@ -205,10 +218,8 @@ class RemoteRegistry:
                 done += len(chunk)
                 on_bytes(done, total)
             return b"", headers
-        if self.base_url == POOL_URL:
-            with _PUBLIC.open(req, timeout=_TIMEOUT) as resp:
-                return _drain(resp)
-        with _DIRECT.open(req, timeout=_TIMEOUT) as resp:   # a bad cert raises: never trusted silently
+        opener = _terminal_openers.get(self.base_url, _PUBLIC if self.base_url == POOL_URL else _DIRECT)
+        with opener.open(req, timeout=_TIMEOUT) as resp:
             return _drain(resp)
 
     def _request(self, method: str, path: str, *,  # noqa: PLR0913

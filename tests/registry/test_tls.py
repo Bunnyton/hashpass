@@ -23,12 +23,12 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _self_signed(tmp_path: Path) -> tuple[Path, Path]:
+def _self_signed(tmp_path: Path, san: str = "DNS:localhost,IP:127.0.0.1") -> tuple[Path, Path]:
     cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
     subprocess.run(   # a throwaway self-signed cert for the test
         ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key),
          "-out", str(cert), "-days", "1", "-subj", "/CN=localhost",
-         "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"],
+         "-addext", f"subjectAltName={san}"],
         check=True, capture_output=True)
     return cert, key
 
@@ -107,3 +107,36 @@ def test_self_signed_https_pool_is_rejected_without_explicit_trust(tmp_path, mon
     finally:
         server.shutdown()
         thread.join(timeout=5)
+
+
+@pytest.mark.tier2
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl not installed")
+def test_terminal_worker_trusts_only_this_listener_without_public_dns(tmp_path, monkeypatch):
+    cert, key = _self_signed(tmp_path, "DNS:labs.example.test")
+    leaf = cert.read_text()
+    other = tmp_path / "other"
+    other.mkdir()
+    wrong_cert, _ = _self_signed(other, "DNS:labs.example.test")
+    cert.write_text(leaf + wrong_cert.read_text())  # fullchain: extra certificates are not worker trust anchors
+    monkeypatch.setenv("HASHPASS_TERMINAL_POOL_URL", "https://old-domain.invalid")
+    users = UserStore(tmp_path / "users.json")
+    users.add("student", "pass123!", role="student")
+    server = make_server(ImageStore(tmp_path / "store"), users, b"0" * 32,
+                         certfile=cert, keyfile=key, web_terminal=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = server.pool.terminal_pool_url
+        assert url == f"https://127.0.0.1:{server.server_port}"
+        monkeypatch.setattr(remote, "_terminal_openers", {})
+        assert server.pool.terminal_certificate.strip() == leaf.strip()
+        remote.trust_terminal_listener(url, wrong_cert.read_text())
+        with pytest.raises(PoolUnavailableError, match="CERTIFICATE_VERIFY_FAILED"):
+            RemoteRegistry(url).login("student", "pass123!")
+        remote.trust_terminal_listener(url, server.pool.terminal_certificate)
+        token = RemoteRegistry(url).login("student", "pass123!")
+        assert isinstance(RemoteRegistry(url).catalog(token=token), list)
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()

@@ -158,6 +158,7 @@ class CourseTerminal:
         with tempfile.TemporaryDirectory() as directory:
             launch = Path(directory) / "run.json"
             launch.write_text(json.dumps({"home": str(home), "pool": self.server.terminal_pool_url,
+                                          "certificate": self.server.terminal_certificate,
                                           "run": run, "course": course, "ref": ref, "user": g.hp_user,
                                           "token": request.cookies["hp_session"]}))
             cmd = [sys.executable, "-m", "hashpass.registry.course_terminal", str(launch)]
@@ -186,13 +187,15 @@ class CourseTerminal:
 def _run(data: dict) -> tuple[int, str]:
     from hashpass import cli  # noqa: PLC0415
     from hashpass.imagestore.store import ImageStore  # noqa: PLC0415
-    from hashpass.registry.remote import RemoteRegistry, use_course  # noqa: PLC0415
+    from hashpass.registry.remote import RemoteRegistry, trust_terminal_listener, use_course  # noqa: PLC0415
 
     # No desktop resources from the pool service should be mounted in a guest.
     os.environ["HASHPASS_NO_PORT_PREVIEW"] = "1"
     for key in ("PULSE_SERVER", "XDG_RUNTIME_DIR"):
         os.environ.pop(key, None)
     env = cli.build_env({"HASHPASS_HOME": data["home"]})
+    if data["certificate"]:
+        trust_terminal_listener(data["pool"], data["certificate"])
     use_course(data["pool"], data["course"])
     client = RemoteRegistry(data["pool"], token=data["token"])
     store = ImageStore(env.images)
