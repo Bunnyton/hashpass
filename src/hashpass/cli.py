@@ -3567,10 +3567,20 @@ def run_main(parser: argparse.ArgumentParser,
     real_argv = list(argv) if argv is not None else sys.argv[1:]
     args = parser.parse_args(argv)
     student_session = parser.prog == "hashpass" and args.command in (None, "run")
-    if not student_session and args.command != "uninstall":
-        with contextlib.suppress(Exception):   # self-update is best-effort; never block the CLI
-            check_and_update(parser.prog, real_argv)
     try:
+        if args.command == "serve" and args.web_terminal and os.geteuid() != 0:
+            # Authenticate on the operator's terminal before binding any browser endpoint.
+            # sudo uses root's home and executable search path; keep the selected pool separately.
+            pool_root = resolve_root(os.environ, default_home=Path.home()).resolve()
+            settings = [f"HASHPASS_HOME={pool_root}", "PYTHONSAFEPATH=1"]
+            keep = ("HASHPASS_REGISTRY", "HASHPASS_TLS_CAFILE", "HASHPASS_NO_UPDATE")
+            settings.extend(f"{key}={os.environ[key]}" for key in keep if key in os.environ)
+            sys.stderr.write("Запуск веб-терминалов от root. sudo при необходимости запросит пароль здесь.\n")
+            argv_root = ["sudo", "-H", "--", *settings, sys.executable, "-m", _running_module(), *real_argv]
+            os.execvp("sudo", argv_root)  # noqa: S606 — sudo authenticates on the local operator terminal
+        if not student_session and args.command != "uninstall":
+            with contextlib.suppress(Exception):   # self-update is best-effort; never block the CLI
+                check_and_update(parser.prog, real_argv)
         env = build_env()
         if student_session:
             with student_session_update(parser.prog, real_argv):

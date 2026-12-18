@@ -1,4 +1,6 @@
 """Tier1: student CLI dispatch routing (each sub-command reaches the right cli function)."""
+from typing import Never
+
 import pytest
 
 from hashpass import student_cli
@@ -108,3 +110,35 @@ def test_version_identifies_offline_archive_without_pip_source(monkeypatch, tmp_
         student_cli.main(["--version"])
     assert exc.value.code == 0
     assert "fedcba654321" in capsys.readouterr().out
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("flag", ["--web-terminal", "-web-terminal"])
+def test_course_server_elevates_before_opening_the_pool(monkeypatch, tmp_path, flag):
+    cli = student_cli.cli
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 1000)
+    monkeypatch.setenv("HASHPASS_HOME", str(tmp_path))
+    monkeypatch.setenv("HASHPASS_REGISTRY", "https://127.0.0.1:8443")
+    monkeypatch.setattr(cli, "cmd_serve", lambda *_a, **_kw: pytest.fail("unprivileged server started"))
+    seen = []
+
+    def denied(command, argv) -> Never:
+        seen.extend(argv)
+        raise PermissionError(command)
+
+    monkeypatch.setattr(cli.os, "execvp", denied)
+    args = ["--no-update", "serve", flag, "--port", "8443", "--tls-cert", "cert.pem", "--tls-key", "key.pem"]
+    assert student_cli.main(args) == 1
+    assert seen[:2] == ["sudo", "-H"]
+    assert f"HASHPASS_HOME={tmp_path}" in seen
+    assert "HASHPASS_REGISTRY=https://127.0.0.1:8443" in seen
+    assert seen[-len(args):] == args
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize(("uid", "flags"), [(0, ["--web-terminal"]), (1000, [])])
+def test_serve_without_elevation(monkeypatch, tmp_path, uid, flags):
+    monkeypatch.setattr(student_cli.cli.os, "geteuid", lambda: uid)
+    monkeypatch.setenv("HASHPASS_HOME", str(tmp_path))
+    monkeypatch.setattr(student_cli.cli, "cmd_serve", lambda *_a, **kw: int(kw["web_terminal"]))
+    assert student_cli.main(["--no-update", "serve", *flags]) == int(bool(flags))
