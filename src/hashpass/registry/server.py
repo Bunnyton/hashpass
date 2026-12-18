@@ -294,7 +294,8 @@ class PoolServer:
     def __init__(self, *, store: ImageStore, users: UserStore, secret: bytes,   # noqa: PLR0913
                  config: ServerConfig | None = None,
                  config_path: Path | None = None, catalog_path: Path | None = None,
-                 progress_path: Path | None = None, attachments_path: Path | None = None) -> None:
+                 progress_path: Path | None = None, attachments_path: Path | None = None,
+                 web_terminal: bool = False) -> None:
         """Wire stores + HMAC secret + on-disk paths into a Flask WSGI app built by `_build_app`."""
         self.store = store if store.architecture == "amd64" else ImageStore(store.root, architecture="amd64")
         self.arm64 = ImageStore(store.root / ".variants" / "arm64", architecture="arm64")
@@ -305,6 +306,7 @@ class PoolServer:
         self.catalog_path = catalog_path
         self.progress_path = progress_path
         self.attachments_path = attachments_path
+        self.web_terminal = web_terminal
         self.app = self._build_app()
 
     def catalog(self) -> Catalog:
@@ -3776,7 +3778,7 @@ def make_server(store: ImageStore, users: UserStore, secret: bytes, *,   # noqa:
                 config_path: Path | None = None,
                 catalog_path: Path | None = None,
                 progress_path: Path | None = None, attachments_path: Path | None = None,
-                certfile: Path | None = None, keyfile: Path | None = None):
+                certfile: Path | None = None, keyfile: Path | None = None, web_terminal: bool = False):
     """
     Create a pool registry server (port 0 = ephemeral). Default host is loopback.
 
@@ -3786,7 +3788,7 @@ def make_server(store: ImageStore, users: UserStore, secret: bytes, *,   # noqa:
     """
     pool = PoolServer(store=store, users=users, secret=secret, config=config,
                       config_path=config_path, catalog_path=catalog_path,
-                      progress_path=progress_path, attachments_path=attachments_path)
+                      progress_path=progress_path, attachments_path=attachments_path, web_terminal=web_terminal)
     ssl_context = (str(certfile), str(keyfile)) if certfile is not None and keyfile is not None else None
     if port != 0:
         # Werkzeug's make_server sys.exit(1)s on bind failure; do a preflight bind so a busy port

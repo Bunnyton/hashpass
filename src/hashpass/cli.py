@@ -1870,7 +1870,7 @@ def _in_current_course(env: Home, ref: str) -> bool:
 
 def cmd_serve(env: Home, host: str | None = None, port: int | None = None, *,  # noqa: PLR0913
               certfile: str | None = None, keyfile: str | None = None,
-              self_signed: bool = False, reset_admin: bool = False) -> int:
+              self_signed: bool = False, reset_admin: bool = False, web_terminal: bool = False) -> int:
     """
     Run the pool (registry + web); bind the port before seeding an admin.
 
@@ -1889,7 +1889,7 @@ def cmd_serve(env: Home, host: str | None = None, port: int | None = None, *,  #
                          config=load_config(config_path), config_path=config_path,
                          catalog_path=env.registry / "catalog.json",
                          progress_path=env.registry / "progress",
-                         certfile=cert, keyfile=key)   # binds now; a busy port raises here
+                         certfile=cert, keyfile=key, web_terminal=web_terminal)   # binds now; a busy port raises here
     _seed_admin(users, _default_io(), reset=reset_admin)   # only after the port bound successfully
     # A pool runs for weeks: follow `main` while running, not only at launch (same args, never
     # --reset-admin; restarts only when no download is in flight).

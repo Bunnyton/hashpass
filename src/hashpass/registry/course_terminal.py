@@ -91,11 +91,13 @@ class CourseTerminal:
         self.server = server
 
     def playable(self, course: Course, user: str) -> set[str]:
-        if os.environ.get("HASHPASS_WEB_TERMINAL") != "1":
+        if not self.server.web_terminal:
             return set()
         return {str(row["ref"]) for row in self.server._course_rows(course, user) if row["available"]}  # noqa: SLF001
 
     def register(self, app: Flask) -> None:
+        if not self.server.web_terminal:
+            return
         app.add_url_rule(_ROUTE + "/", "course_terminal", self.index)
         app.add_url_rule(_ROUTE + "/token", "terminal_token", self.token)
         app.add_url_rule(_ROUTE + "/ws", "terminal_ws", self.stream, websocket=True)

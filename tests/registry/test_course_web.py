@@ -290,12 +290,18 @@ def test_the_owner_hides_and_moves_tasks_in_place(pool: _Courses) -> None:
 
 
 @pytest.mark.tier1
-def test_course_terminal_follows_task_access(pool: _Courses, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_course_terminal_disabled_without_flag(pool: _Courses, monkeypatch: pytest.MonkeyPatch) -> None:
     path = "/c/bob/linux/terminal/bob/git-init:1/"
-    monkeypatch.delenv("HASHPASS_WEB_TERMINAL", raising=False)
+    monkeypatch.setenv("HASHPASS_WEB_TERMINAL", "1")
     assert path not in _page(_browser(pool, "kid"), f"{pool.url}/c/bob/linux")[1]
     assert _page(_browser(pool, "kid"), pool.url + path)[0] == HTTPStatus.NOT_FOUND
-    monkeypatch.setenv("HASHPASS_WEB_TERMINAL", "1")
+    assert _page(_browser(pool, None), pool.url + path + "token")[0] == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+def test_course_terminal_follows_task_access(pool: _Courses) -> None:
+    path = "/c/bob/linux/terminal/bob/git-init:1/"
     for user in ("kid", "max"):
         html = _page(_browser(pool, user), f"{pool.url}/c/bob/linux")[1]
         link = next(tag for tag in html.split("<a ") if f"href='{path}'" in tag.split(">")[0])

@@ -78,7 +78,7 @@ hashpass push <логин>/showcase:1 --task 1 --title "Первое задан�
 - Пул (`hashpass serve`) — Flask + Jinja2 (сервер werkzeug, threaded WSGI); за TLS/публичный
   адрес отвечает reverse-proxy оператора либо `--tls-cert/--tls-key` (или `--tls-self-signed`).
 - Чтобы проходить лабы прямо из курса, установите `ttyd` на учебном хосте и запустите
-  `HASHPASS_WEB_TERMINAL=1 hashpass serve`. Кнопка «Открыть в браузере» появится у всех
+  `hashpass serve --web-terminal`. Кнопка «Открыть в браузере» появится у всех
   вошедших пользователей возле доступных им заданий. Зачёт записывается на аккаунт ученика.
   Лабы выполняются на самом хосте пула через `systemd-nspawn`, поэтому этот режим рассчитан
   на хост с доверенными образами и заданиями. Для reverse proxy включите WebSocket Upgrade.

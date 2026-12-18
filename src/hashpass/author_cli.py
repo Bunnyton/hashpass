@@ -61,6 +61,8 @@ def add_author_commands(sub: argparse._SubParsersAction) -> None:  # noqa: PLR09
     p_serve.add_argument("--host", help="адрес привязки (по умолчанию 127.0.0.1 или $HASHPASS_REGISTRY; "
                                         "0.0.0.0 — открыть пул в сеть)")
     p_serve.add_argument("--port", type=int, help="порт (по умолчанию 8080 или $HASHPASS_REGISTRY)")
+    p_serve.add_argument("--web-terminal", "-web-terminal", action="store_true",
+                         help="разрешить запуск заданий курса в браузере через ttyd")
     p_serve.add_argument("--tls-cert", help="TLS-сертификат (PEM) → работать по HTTPS")
     p_serve.add_argument("--tls-key", help="приватный TLS-ключ (PEM), вместе с --tls-cert")
     p_serve.add_argument("--tls-self-signed", action="store_true",
@@ -96,7 +98,7 @@ def dispatch_author(env: cli.Home, args: argparse.Namespace) -> int | None:  # n
         return cli.cmd_source(env, args.ref, args.dest)
     if command == "serve":
         return cli.cmd_serve(env, args.host, args.port, certfile=args.tls_cert, keyfile=args.tls_key,
-                             self_signed=args.tls_self_signed, reset_admin=args.reset_admin)
+                             self_signed=args.tls_self_signed, reset_admin=args.reset_admin, web_terminal=args.web_terminal)
     if command == "remote":
         return cli.cmd_remote_images(env)
     if command == "catalog":
