@@ -29,6 +29,16 @@
 {% endif %}
 <span class='sp'></span>{% if has_wiki %}<a class='btn sm' href='/web/wiki/{{ repo }}'>{{ icon('file') }} Wiki</a>{% elif owner and repo_info %}<a class='btn sm ghost' href='/web/wiki/{{ repo }}/edit?page=wiki.md'>{{ icon('file') }} Создать wiki</a>{% endif %}
 {% if may_people and repo_info %}<a class='btn sm ghost' href='/web/settings/{{ repo }}'>{{ icon('gear') }} Настройки</a>{% endif %}
+{% if image.kind == 'task' %}
+<details class='menu task-launch'>
+<summary aria-label='Запустить задание' title='Запустить задание'>{{ icon('task') }}</summary>
+<div class='card menu-list side-cmds'>
+{% if terminal_course %}<a class='menu-item' href='/c/{{ terminal_course }}/terminal/{{ (repo ~ ":" ~ tag) | ref_url }}/' target='_blank' rel='opener'>Запустить в браузере</a>{% endif %}
+<details{% if not terminal_course %} open{% endif %}><summary class='menu-item'>У себя в терминале</summary>
+{{ cmd('hashpass run ' ~ (image.ref if newest and shown and shown.n != newest.n else repo ~ ':' ~ tag)) }}</details>
+</div>
+</details>
+{% endif %}
 </div>
 </header>
 
@@ -114,8 +124,8 @@
 
 <section class='side-cmds'>
 <h2 class='side-h'>В терминале</h2>
-<p class='sub small'>{{ 'Пройти' if image.kind == 'task' else 'Запустить' }}:</p>
-{{ cmd('hashpass run ' ~ repo ~ ':' ~ tag) }}
+{% if image.kind != 'task' %}<p class='sub small'>Запустить:</p>
+{{ cmd('hashpass run ' ~ repo ~ ':' ~ tag) }}{% endif %}
 <p class='sub small'>Скачать образ на эту машину:</p>
 {{ cmd('hashpass pull ' ~ repo ~ ':' ~ tag) }}
 <p class='sub small'>Файлы {{ 'задания' if image.kind == 'task' else 'образа' }} — в папку, чтобы править:</p>

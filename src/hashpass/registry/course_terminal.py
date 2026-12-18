@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from flask import Flask, Response, abort, g, request, url_for
 
 from hashpass.registry.access import can
-from hashpass.registry.courses import Course
+from hashpass.registry.courses import Course, task_waiting
 from hashpass.registry.web import _env
 
 if TYPE_CHECKING:
@@ -83,6 +83,13 @@ def _relay(source: socket.socket, target: socket.socket) -> None:
                 endpoint.shutdown(socket.SHUT_RDWR)
 
 
+def playable_tasks(course: Course, passed: set[str]) -> Iterator[tuple[str, dict]]:
+    """Yield the course tasks open to a learner who has passed these prerequisites."""
+    for block, task in course.tasks():
+        if block.get("open", True) and not task.get("hidden") and not task_waiting(course, block, task, passed):
+            yield f"{task['repo']}:{task['tag']}", task
+
+
 class CourseTerminal:
     """Serve ttyd through the pool's authenticated course routes."""
 
@@ -93,7 +100,7 @@ class CourseTerminal:
     def playable(self, course: Course, user: str) -> set[str]:
         if not self.server.web_terminal:
             return set()
-        return {str(row["ref"]) for row in self.server._course_rows(course, user) if row["available"]}  # noqa: SLF001
+        return {ref for ref, _ in playable_tasks(course, self.server.passed_refs(user))}
 
     def register(self, app: Flask) -> None:
         if not self.server.web_terminal:

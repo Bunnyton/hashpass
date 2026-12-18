@@ -3035,7 +3035,12 @@ class PoolServer:
                "sources": self.sources().listing(ref) if self._sources_ready(ref) else [],
                **({"state": entry.state, "reason": entry.reason,
                    "pending_update": entry.as_dict()["pending_update"]} if entry else {})}
-        return self._html(render_image_card(row, **self._card_extra(viewer, ref)))
+        terminal_course = None
+        if courses_on and self.web_terminal and row["kind"] == "task":
+            tag_ref = _tag_ref(ref)
+            terminal_course = self.people.terminal_courses(
+                viewer, {tag_ref}, self.passed_refs(viewer), revision=row["n"]).get(tag_ref)
+        return self._html(render_image_card(row, terminal_course=terminal_course, **self._card_extra(viewer, ref)))
 
     def _web_versions(self, repo: str) -> Response:
         """Every version of one repository, newest first -- like GitHub's commit list."""
