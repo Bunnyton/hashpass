@@ -244,3 +244,49 @@ def test_student_session_starts_while_update_server_is_still_connecting(monkeypa
             assert waiting.wait(1)
     finally:
         release.set()
+
+
+@pytest.mark.tier1
+def test_pool_restarts_when_another_command_updates_the_installed_package(monkeypatch):
+    # A pip install replaces the metadata on disk, but the server still runs OLD.
+    monkeypatch.setattr(version, "_ARCHIVE_COMMIT", "$Format:%H$")
+    disk = [OLD]
+    events = []
+
+    def next_check(_seconds: float) -> None:
+        disk[0] = NEW
+
+    version.watch_for_updates(
+        "hashpass", ["serve", "--reset-admin"], rounds=1, sleep=next_check,
+        installed=lambda: disk[0], fetch=lambda: NEW,
+        install=lambda _c: pytest.fail("already installed"), restart=events.append)
+    assert events == [["serve"]]
+
+
+@pytest.mark.tier1
+def test_pool_uses_loaded_archive_revision_if_disk_changed_during_startup(monkeypatch):
+    monkeypatch.setattr(version, "_ARCHIVE_COMMIT", OLD)
+    events = []
+    version.watch_for_updates(
+        "hashpass", ["serve"], rounds=1, sleep=lambda _s: None,
+        installed=lambda: NEW, fetch=lambda: NEW,
+        install=lambda _c: pytest.fail("already installed"), restart=events.append)
+    assert events == [["serve"]]
+
+
+@pytest.mark.tier1
+def test_virtualenv_update_installs_into_running_interpreter(monkeypatch, tmp_path):
+    run = _Run(fail=0)
+    monkeypatch.setattr(version.sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(version.subprocess, "run", run)
+    assert version._pip_install(NEW)  # noqa: SLF001
+    cmd = run.calls[0][0]
+    assert cmd[:4] == [version.sys.executable, "-m", "pip", "install"]
+    assert "--user" not in cmd
+
+
+@pytest.mark.tier1
+def test_pool_with_no_update_flag_never_installs():
+    version.watch_for_updates(
+        "hashpass", ["--no-update", "serve"], rounds=1, sleep=lambda _s: None,
+        installed=lambda: OLD, fetch=lambda: pytest.fail("updates disabled"))

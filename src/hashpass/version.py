@@ -84,13 +84,15 @@ def remote_commit(timeout: float = _LS_REMOTE_TIMEOUT) -> str | None:
 
 
 def _pip_install(commit: str) -> bool:
-    pip = [sys.executable, "-m", "pip", "install", "--user", "--quiet", "--upgrade",
+    pip = [sys.executable, "-m", "pip", "install", "--quiet", "--upgrade",
            "--force-reinstall", "--no-deps", "--no-cache-dir"]
     try:
-        helptext = subprocess.run([*pip[:4], "--help"], capture_output=True, text=True,
-                                  timeout=60, check=False).stdout
-        if "--break-system-packages" in helptext:     # PEP 668 distros; old pip lacks the flag
-            pip.append("--break-system-packages")
+        if sys.prefix == sys.base_prefix:
+            pip.append("--user")
+            helptext = subprocess.run([*pip[:4], "--help"], capture_output=True, text=True,
+                                      timeout=60, check=False).stdout
+            if "--break-system-packages" in helptext:     # PEP 668 distros; old pip lacks the flag
+                pip.append("--break-system-packages")
         subprocess.run([*pip, archive_url(commit)], check=True, timeout=600)
     except (subprocess.SubprocessError, OSError):
         return False
@@ -183,6 +185,15 @@ def watch_for_updates(module: str, argv: list[str], *,  # noqa: PLR0913
     pool never looks idle for an hour (a stuck connection), it restarts anyway: a new `main`
     installed but never running is worse than one cut download.
     """
+    if "--no-update" in argv or os.environ.get(_ENV_NO_UPDATE):
+        return
+    running = installed()
+    if running is None:
+        return
+    # Another command can replace the package while the pool is live. Keep the revision
+    # loaded by this process, even if pip's metadata already points to the new commit.
+    if re.fullmatch(r"[0-9a-f]{40}", _ARCHIVE_COMMIT):
+        running = _ARCHIVE_COMMIT
     argv = [a for a in argv if a not in _NEVER_REPEAT]
     done = 0
     while rounds is None or done < rounds:
@@ -190,14 +201,14 @@ def watch_for_updates(module: str, argv: list[str], *,  # noqa: PLR0913
         sleep(every)
         if os.environ.get(_ENV_NO_UPDATE):
             return
+        latest = fetch()
+        if not latest or latest == running:
+            continue
         current = installed()
         if current is None:
-            return
-        latest = fetch()
-        if not latest or latest == current:
             continue
-        write(f"\x1b[36mобновляю {module} ({current[:7]} → {latest[:7]})…\x1b[0m\n")
-        if not install(latest):
+        write(f"\x1b[36mобновляю {module} ({running[:7]} → {latest[:7]})…\x1b[0m\n")
+        if current != latest and not install(latest):
             write("\x1b[33mобновить не удалось — попробую позже\x1b[0m\n")
             continue
         since = monotonic()
