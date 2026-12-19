@@ -3576,7 +3576,7 @@ def run_main(parser: argparse.ArgumentParser,
             keep = ("HASHPASS_REGISTRY", "HASHPASS_TLS_CAFILE", "HASHPASS_NO_UPDATE")
             settings.extend(f"{key}={os.environ[key]}" for key in keep if key in os.environ)
             sys.stderr.write("Запуск веб-терминалов от root. sudo при необходимости запросит пароль здесь.\n")
-            argv_root = ["sudo", "-H", "--", *settings, sys.executable, "-m", _running_module(), *real_argv]
+            argv_root = ["sudo", "-H", *settings, "--", sys.executable, "-m", _running_module(), *real_argv]
             os.execvp("sudo", argv_root)  # noqa: S606 — sudo authenticates on the local operator terminal
         if not student_session and args.command != "uninstall":
             with contextlib.suppress(Exception):   # self-update is best-effort; never block the CLI

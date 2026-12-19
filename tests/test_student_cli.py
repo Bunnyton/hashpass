@@ -130,9 +130,10 @@ def test_course_server_elevates_before_opening_the_pool(monkeypatch, tmp_path, f
     args = ["--no-update", "serve", flag, "--port", "8443", "--tls-cert", "cert.pem", "--tls-key", "key.pem"]
     assert student_cli.main(args) == 1
     assert seen[:2] == ["sudo", "-H"]
-    assert f"HASHPASS_HOME={tmp_path}" in seen
-    assert "HASHPASS_REGISTRY=https://127.0.0.1:8443" in seen
-    assert seen[-len(args):] == args
+    boundary = seen.index("--")
+    assert f"HASHPASS_HOME={tmp_path}" in seen[2:boundary]
+    assert "HASHPASS_REGISTRY=https://127.0.0.1:8443" in seen[2:boundary]
+    assert seen[boundary + 1:] == [cli.sys.executable, "-m", "hashpass", *args]
 
 
 @pytest.mark.tier1
