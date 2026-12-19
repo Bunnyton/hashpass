@@ -1,6 +1,7 @@
-# pkg-deb — .deb: «смотри, как устроен готовый — собери так же». (1) apt download sl + dpkg-deb -R:
-# дерево и DEBIAN/control настоящего пакета; (2) по образцу — pelmeni 1.0 (all) с /usr/bin/pelmeni
-# и Depends: figlet (pelmeni рисует заголовок figlet-ом, если он есть); (3) apt install ./… и запуск.
+# pkg-deb — .deb по шагам, «смотри готовый — собери так же»: (1) apt download sl + dpkg-deb -I —
+# паспорт и его Depends; (2) dpkg-deb -R → ~/sl: DEBIAN/control и usr/games/sl (доза unpack.md);
+# (3) по рецепту (доза recipe.md): отдельный каталог ~/pelmeni-pkg, программа, control sl → свой
+# (таблица «что менять»), dpkg-deb --build; (4) apt install ./… и запуск — figlet приезжает по Depends.
 # Образ — база всего блока «Сборка пакетов»: все сборщики стоят (figlet — нет, это нарочно);
 # остальные pkg-* — from pkg-deb:1, исходники pelmeni берут из ~/pelmeni.
 
@@ -24,37 +25,52 @@ say "Программа pelmeni готова и даже работает. Ос�
 read brief.md
 
 stage
-  say "Скачай пакет sl и разложи его в каталог вместе с паспортом — посмотри, из чего он сделан"
+  say "Скачай пакет sl (паровозик) и покажи его паспорт: что ещё нужно поставить, чтобы он работал?"
   solve:
     cd /home/student
     apt download sl
-    dpkg-deb -R sl_*.deb sl-tree
+    dpkg-deb -I sl_*.deb
+  accept cmd "dpkg-deb"
+  accept output "Depends:"
+  neutral ls cat pwd cd less head tail tree file
+  on pass say "Строка Depends — то, что apt поставит вместе с sl сам. Твой пакет тоже так сможет."
+  hint output "Unable to locate package" say "apt не знает такого пакета — список пакетов устарел? Кто его обновляет?"
+  hint output "No such file or directory" say "Как называется скачанный файл? ls — и подставь это имя."
+  hint tries 5 say "Паспорт показывает dpkg-deb с ключом из теории (readme покажет её снова)."
+
+stage
+  say "Разложи sl в каталог ~/sl и найди в нём паспорт и саму игру"
+  on enter read unpack.md
+  solve:
+    cd /home/student
+    dpkg-deb -R sl_*.deb sl
   check exec explored
   neutral ls cat pwd cd less head tail vim nano tree file
-  on pass say "Заметил строку Depends в паспорте sl? Это то, что apt доставит вместе с пакетом сам."
-  hint output "Unable to locate package" say "apt не знает такого пакета — список пакетов устарел? Кто его обновляет?"
-  hint tries 5 say "Как разложить .deb в каталог вместе с паспортом — в теории, третья команда."
+  on pass say "Паспорт — ~/sl/DEBIAN/control, игра — ~/sl/usr/games/sl. По этому образцу и соберём свой."
+  hint tries 5 say "Команда — в дозе выше: dpkg-deb -R файл каталог. readme покажет её снова."
   hint tries 8 say "dpkg -x тоже распаковывает, но без паспорта DEBIAN/ — а он здесь главное."
 
 stage
-  say "Собери так же свой пакет pelmeni 1.0: программа — в /usr/bin, а figlet пусть apt ставит вместе с ним"
+  say "Собери по рецепту свой пакет pelmeni_1.0_all.deb: программа — в /usr/bin, зависимость — figlet"
+  on enter read recipe.md
   solve:
     cd /home/student
-    mkdir -p pkg/DEBIAN pkg/usr/bin
-    cp pelmeni/pelmeni pkg/usr/bin/
-    printf '%s\n' 'Package: pelmeni' 'Version: 1.0' 'Architecture: all' 'Depends: figlet' 'Maintainer: Student <student@example.com>' 'Description: сколько варить и сколько кидать' > pkg/DEBIAN/control
-    dpkg-deb --root-owner-group --build pkg pelmeni_1.0_all.deb
+    mkdir -p pelmeni-pkg/DEBIAN pelmeni-pkg/usr/bin
+    cp pelmeni/pelmeni pelmeni-pkg/usr/bin/
+    printf '%s\n' 'Package: pelmeni' 'Version: 1.0' 'Architecture: all' 'Maintainer: Student <student@example.com>' 'Depends: figlet' 'Section: games' 'Priority: optional' 'Description: сколько варить пельменей' > pelmeni-pkg/DEBIAN/control
+    dpkg-deb --root-owner-group --build pelmeni-pkg pelmeni_1.0_all.deb
   check exec built
   neutral ls cat pwd cd less head tail vim nano mkdir cp tree file
-  on pass say "dpkg-deb -I pelmeni_1.0_all.deb — у твоего пакета теперь такой же паспорт, как у sl."
-  hint output "failed to open package info file" read control.md
-  hint output "missing 'Package' field" read control.md
-  hint output "missing 'Maintainer' field" read control.md
-  hint output "missing 'Description' field" read control.md
-  hint output "missing 'Architecture' field" read control.md
+  on pass say "dpkg-deb -I pelmeni_1.0_all.deb — у твоего пакета такой же паспорт, как у sl, только свой."
+  hint output "failed to open package info file" say "dpkg-deb ищет паспорт строго в DEBIAN/control внутри каталога пакета. Он там?"
+  hint output "missing 'Package' field" say "В паспорте нет строки Package — сверь с таблицей в рецепте."
+  hint output "missing 'Maintainer' field" say "В паспорте нет строки Maintainer — сверь с таблицей в рецепте."
+  hint output "missing 'Description' field" say "В паспорте нет строки Description — сверь с таблицей в рецепте."
+  hint output "missing 'Architecture' field" say "В паспорте нет строки Architecture — сверь с таблицей в рецепте."
   hint output "bad permissions" say "dpkg-deb требует, чтобы каталог DEBIAN был 0755 — не больше и не меньше. chmod поможет."
-  hint tries 5 say "Сравни со своим разложенным sl: где лежит паспорт, где программа? dpkg-deb -c твой.deb."
-  hint tries 8 say "Зависимость пишется в паспорте той же строкой, что у sl, — Depends."
+  hint output "error in 'Version' field" say "Версия должна начинаться с цифры: Version: 1.0."
+  hint tries 5 say "Что внутри твоего пакета? dpkg-deb -c pelmeni_1.0_all.deb — там должен быть ./usr/bin/pelmeni."
+  hint tries 8 say "А паспорт? dpkg-deb -I pelmeni_1.0_all.deb — Package pelmeni, Version 1.0, Architecture all, Depends figlet."
 
 stage
   say "Поставь свой пакет и запусти pelmeni 2"
@@ -65,9 +81,9 @@ stage
   check exec installed
   accept cmd "pelmeni" ok
   neutral ls cat pwd cd less head tail vim nano mkdir cp tree file
-  on pass say "apt show pelmeni — твой пакет в одном ряду со всеми, а sudo apt remove pelmeni уберёт его так же чисто."
+  on pass say "figlet приехал сам — по твоей строке Depends. apt show pelmeni покажет твой паспорт, sudo apt remove pelmeni уберёт пакет."
   hint output "Could not open lock file" say "Ставить пакеты — дело root."
-  hint output "Unable to locate package" say "apt ищет пакет с таким именем в репозиториях. Как сказать ему, что это файл рядом? Путь начинается с ./"
+  hint output "Unable to locate package" say "apt ищет пакет с таким именем в репозиториях. Чтобы он взял файл, путь пишут с ./ — sudo apt install ./файл.deb"
   hint output "dependency problems" say "dpkg ставит только этот файл, зависимости — не его забота. Кто их умеет доставать из репозитория?"
   hint tries 5 say "Пакет стоит? dpkg -l pelmeni. Что ответила сама программа?"
 
