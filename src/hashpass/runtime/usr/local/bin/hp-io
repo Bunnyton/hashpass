@@ -17,14 +17,22 @@ skipped=0
 skip_rest() { [ "$skipped" -eq 1 ] && return; skipped=1; printf 'q' >&3 2>/dev/null; }
 trap skip_rest INT
 # The tty would echo «^C», and any key pressed while ~80 KB of colour art streams, into the middle
-# of the reply -- an echoed Enter inside an escape code tore the meme (2026-10-12). Silence the echo
-# for the reply; the keys stay queued and show at the next prompt.
-tty_was=$(stty -g </dev/tty 2>/dev/null) && stty -echo -echoctl </dev/tty 2>/dev/null
+# of the reply -- an echoed Enter inside an escape code tore the meme (2026-10-12). So the echo is
+# silenced -- but only from the moment the reply starts reaching the screen. While the host is
+# still thinking (policy, grading, state: seconds on a slow or emulated machine) every pressed key
+# shows at once. With the echo off from the first byte read, typing after a command looked dead
+# until the prompt returned: «символы печатаются с 5-10 нажатий» (2026-12-19). A reply that is
+# captured (`pol=$(hp-io policy)`, `state`) never reaches a terminal: no stty for it at all.
+tty_was=""
+silence_echo() {
+    tty_was=$(stty -g </dev/tty 2>/dev/null) && stty -echo -echoctl </dev/tty 2>/dev/null
+}
 trap '[ -n "$tty_was" ] && stty "$tty_was" </dev/tty 2>/dev/null' EXIT
 # Block for one byte, then drain whatever has already arrived (<= 64 KiB, 5 ms) in one read: a
 # typed character still shows the moment it lands, while a big reply (a colour meme, ~80 KB) no
 # longer crawls through one loop iteration per byte (~2 s before, a blink now).
 while IFS= read -r -N1 ch <&3; do
+    [ -t 1 ] && [ -z "$tty_was" ] && silence_echo
     buf=$ch
     if [ "$ch" != $'\x01' ]; then
         more=""

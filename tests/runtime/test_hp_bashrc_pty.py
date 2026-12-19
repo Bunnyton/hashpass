@@ -400,6 +400,65 @@ def test_keys_typed_during_a_reply_do_not_land_inside_it():
     assert "zzz" not in child.before
 
 
+def _thinking_host(reply: bytes, think: float) -> tuple[int, threading.Thread]:
+    """Run a one-shot fake host that keeps the request waiting `think` seconds, then answers."""
+    import socket  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+
+    def serve() -> None:
+        conn, _ = srv.accept()
+        with conn:
+            conn.recv(64)
+            time.sleep(think)
+            conn.sendall(reply)
+        srv.close()
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    return srv.getsockname()[1], t
+
+
+@pytest.mark.tier1
+def test_keys_typed_while_the_host_thinks_show_at_once():
+    # 2026-12-19, several students: «символы печатаются с 5-10 нажатий». hp-io switched the tty's
+    # echo off the moment it asked the host for something and back on only when the whole reply
+    # was through. On a slow or emulated machine the host's thinking (policy, grading, state) takes
+    # seconds per command: every key typed meanwhile stayed invisible until the prompt returned.
+    # The echo is silenced only from the moment the reply starts reaching the screen.
+    import time  # noqa: PLC0415
+    port, t = _thinking_host(b"a hint\n", think=1.5)
+    child = pexpect.spawn("bash", [str(_HP_IO), "cmd x"],
+                          env={**os.environ, "HP_PORT": str(port)}, encoding="utf-8", timeout=10)
+    time.sleep(0.4)                                         # the request is in; the host is silent
+    child.send("abc")
+    child.expect("abc")                                     # echoed now, not when the reply is over
+    child.expect("a hint")
+    child.expect(pexpect.EOF)
+    t.join(5)
+
+
+@pytest.mark.tier1
+def test_a_captured_reply_never_touches_the_tty():
+    # `pol=$(hp-io policy)` and `state` are read into a variable: nothing of theirs reaches the
+    # terminal, so they have no reason to silence its echo at all.
+    import time  # noqa: PLC0415
+    port, t = _thinking_host(b";;;\n", think=1.5)
+    script = ('before=$(stty -g </dev/tty); x="$(bash "$1" policy)"; after=$(stty -g </dev/tty); '
+              '[ "$before" = "$after" ] && echo SAME || echo DIFF; echo "GOT:$x"')
+    child = pexpect.spawn("bash", ["-c", script, "bash", str(_HP_IO)],
+                          env={**os.environ, "HP_PORT": str(port)}, encoding="utf-8", timeout=10)
+    time.sleep(0.4)
+    child.send("k")
+    child.expect("k")
+    child.expect("SAME")
+    child.expect("GOT:;;;")
+    child.expect(pexpect.EOF)
+    t.join(5)
+
+
 @pytest.mark.tier1
 def test_readme_asks_for_the_theory_and_is_not_a_try(tmp_path):
     # User (2026-10-13): «добавь команду readme, чтобы можно было вызвать теорию ещё раз». It asks
