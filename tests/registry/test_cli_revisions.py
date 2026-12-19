@@ -19,7 +19,7 @@ def _login(registry, tmp_path, monkeypatch, user: str, home: str) -> cli.Home:
     monkeypatch.setattr("getpass.getpass", lambda _p="": "s3cr3t-pw1")
     io = cli.Io(read=lambda _p: user, write=lambda _s: None, clock=lambda: "")
     assert cli.cmd_login(env, registry.base_url, io) == 0
-    monkeypatch.setenv("HASHPASS_POOL", registry.base_url)
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     return env
 
 

@@ -2,6 +2,7 @@
 import http.cookiejar
 import urllib.parse
 import urllib.request
+from http import HTTPStatus
 from pathlib import Path
 
 import pytest
@@ -286,3 +287,86 @@ def test_the_owner_hides_and_moves_tasks_in_place(pool: _Courses) -> None:
     block = pool.call("GET", "/courses/bob/linux", "bob")[1]["blocks"][0]["id"]
     code, body = pool.call("PUT", f"/courses/bob/linux/blocks/{block}", "bob", {"open": False})
     assert code == 200 and body["rev"] == rev + 1  # noqa: PLR2004
+
+
+@pytest.mark.tier1
+def test_course_terminal_disabled_without_flag(pool: _Courses, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = "/c/bob/linux/terminal/bob/git-init:1/"
+    monkeypatch.setenv("HASHPASS_WEB_TERMINAL", "1")
+    detail = _page(_browser(pool, "kid"), pool.url + "/web/image/bob/git-init:1")[1]
+    assert path not in detail and "У себя в терминале" in detail
+    assert "hashpass run bob/git-init:1</code>" in detail
+    assert path not in _page(_browser(pool, "kid"), pool.url + "/?type=tasks")[1]
+    assert path not in _page(_browser(pool, "kid"), f"{pool.url}/c/bob/linux")[1]
+    assert _page(_browser(pool, "kid"), pool.url + path)[0] == HTTPStatus.NOT_FOUND
+    assert _page(_browser(pool, None), pool.url + path + "token")[0] == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+def test_course_terminal_follows_task_access(pool: _Courses) -> None:
+    path = "/c/bob/linux/terminal/bob/git-init:1/"
+    for user in ("kid", "max"):
+        html = _page(_browser(pool, user), f"{pool.url}/c/bob/linux")[1]
+        link = next(tag for tag in html.split("<a ") if f"href='{path}'" in tag.split(">")[0])
+        assert "target='_blank'" in link.split(">")[0]
+    _, terminal = _page(_browser(pool, "kid"), pool.url + path)
+    assert "Вернуться к курсу" in terminal and "exit" in terminal
+    assert path not in _page(_browser(pool, None), f"{pool.url}/c/bob/linux")[1]
+    assert _page(_browser(pool, None), pool.url + path)[0] == HTTPStatus.UNAUTHORIZED
+    assert _page(_browser(pool, "kid"), pool.url + path.replace("linux", "closed"))[0] == HTTPStatus.NOT_FOUND
+    assert _page(_browser(pool, "kid"), pool.url + path.replace("git-init", "else"))[0] == HTTPStatus.NOT_FOUND
+    pool.call("PUT", "/courses/bob/linux/tasks/bob/git-init:1", "bob", {"hidden": True})
+    assert path not in _page(_browser(pool, "kid"), f"{pool.url}/c/bob/linux")[1]
+    assert _page(_browser(pool, "kid"), pool.url + path)[0] == HTTPStatus.NOT_FOUND
+
+    assert path not in _page(_browser(pool, "kid"), pool.url + "/?type=tasks")[1]
+    assert path not in _page(_browser(pool, "kid"), pool.url + "/web/image/bob/git-init:1")[1]
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+def test_home_card_launches_an_accessible_course(pool: _Courses) -> None:
+    public = "/c/bob/linux/terminal/bob/git-init:1/"
+    guest = _browser(pool, None)
+    kid = _browser(pool, "kid")
+    assert public not in _page(guest, pool.url + "/")[1]
+    for path in ("/", "/?type=tasks&partial=1", "/c/bob/linux"):
+        html = _page(kid, pool.url + path)[1]
+        assert f"href='{public}'" in html and "Запустить в терминале" in html
+        assert "Открыть в браузере</a>" not in html
+        assert "<span>Запустить в терминале</span>" in html
+    detail = _page(kid, pool.url + "/web/image/bob/git-init:1_v1")[1]
+    assert f"href='{public}'" in detail and "Запустить в браузере" in detail
+    assert "У себя в терминале" in detail and "hashpass run bob/git-init:1</code>" in detail
+    pool.call("POST", "/courses", "bob", {"name": "second", "visibility": "public"})
+    block = pool.call("POST", "/courses/bob/second/blocks", "bob", {"name": "Git"})[1]["id"]
+    pool.call("POST", "/courses/bob/second/tasks", "bob", {"repo": "bob/git-init", "tag": "1", "block_id": block})
+    pool.call("POST", "/courses/bob/second/join", "kid", {})
+    assert public.replace("/linux/", "/second/") in _page(kid, pool.url + "/?type=tasks")[1]
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+def test_task_page_offers_the_revision_it_displays(pool: _Courses) -> None:
+    kid = _browser(pool, "kid")
+    pool.push("bob/git-init", "1", image="two", task="t2")
+    old = _page(kid, pool.url + "/web/image/bob/git-init:1_v1")[1]
+    assert "Запустить в браузере" not in old
+    assert "hashpass run bob/git-init:1_v1</code>" in old
+    latest = _page(kid, pool.url + "/web/image/bob/git-init:1_v2")[1]
+    assert "Запустить в браузере" in latest
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+@pytest.mark.parametrize(("error", "reason"), [(FileNotFoundError(2, "missing", "ttyd"), "missing"),
+                                               (OSError("socket not ready"), "startup")])
+def test_terminal_startup_failure(pool: _Courses, monkeypatch: pytest.MonkeyPatch, error: OSError, reason: str) -> None:
+    def failed_index() -> bytes:
+        raise error
+
+    monkeypatch.setattr("hashpass.registry.course_terminal._index", failed_index)
+    status, page = _page(_browser(pool, "kid"), pool.url + "/c/bob/linux/terminal/bob/git-init:1/?run=abc")
+    assert status == HTTPStatus.SERVICE_UNAVAILABLE
+    assert f'data-terminal-error="{reason}"' in page

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs in the Podman service mount namespace before the API accepts clients.
+set -eu
+confdir="${XDG_CONFIG_HOME:-$HOME/.config}/containers/containers.conf.d"
+mkdir -p "$confdir"
+mount_options=$(findmnt -rn -o VFS-OPTIONS -T /proc/sys/net/ipv4/ip_forward)
+config=$(mktemp "$confdir/.network.XXXXXX")
+trap 'rm -f "$config"' EXIT
+{
+    # A bridge also lets a running container join another network.
+    printf '%s\n' '[containers]' 'netns = "bridge"'
+    case ",$mount_options," in
+        *,ro,*)
+            printf '%s\n' 'default_sysctls = []' '[engine]' \
+                'enable_port_reservation = false' \
+                'service_timeout = 0' \
+                'helper_binaries_dir = ["/usr/local/lib/hp-docker/network", "/usr/libexec/podman", "/usr/lib/podman"]'
+            ;;
+    esac
+} > "$config"
+mv -f "$config" "$confdir/99-hashpass-network.conf"

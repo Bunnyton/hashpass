@@ -1,14 +1,14 @@
 """Tier2: account.login/register/logout against a live pool -- the TUI forms' backend."""
 import pytest
 
-from hashpass import account
+from hashpass import account, cli
 from hashpass.cli import Home, load_pool
 from hashpass.registry.remote import RemoteRegistry
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
-    monkeypatch.delenv("HASHPASS_POOL", raising=False)
+def env(tmp_path, monkeypatch, registry):
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     return Home(tmp_path / "home")
 
 

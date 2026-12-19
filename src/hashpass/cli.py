@@ -61,6 +61,7 @@ from hashpass.image.debian import prepare_debian_tar
 from hashpass.imagestore.store import ImageStore, did_you_mean, registry_key
 from hashpass.lab.build import stage_nodes
 from hashpass.lab.parse import labfile_of, load_labfile
+from hashpass.pool import LEGACY_POOL_HOSTS, POOL_URL
 from hashpass.progress import current_stage
 from hashpass.recipe.model import (
     Action,
@@ -106,7 +107,6 @@ _CREDS_NAME = "creds.json"
 _WORK_DIRNAME = "work"
 _REGISTRY_DIRNAME = "registry"     # local registry service data: store/, users.json, secret
 _ENV_REGISTRY = "HASHPASS_REGISTRY"
-_ENV_POOL = "HASHPASS_POOL"          # student: the pool URL to register/login/pull against
 _POOL_NAME = "pool.json"             # student: saved {url, user}
 # The local registry service. LOCALHOST ONLY -- images are pushed here, never to a real remote
 # (no 185.x). A fixed URL keeps the login token cache stable across invocations.
@@ -1282,8 +1282,9 @@ def _sound_args(environ: Mapping[str, str]) -> list[str]:
     return args
 
 
-def _interactive_console(runner: object, *, user: str | None = None, sudo: bool = True,
-                         grade_port: int | None = None, extra_args: list[str] | None = None) -> None:
+def _interactive_console(runner: object, *, user: str | None = None, sudo: bool = True,  # noqa: PLR0913
+                         grade_port: int | None = None, extra_args: list[str] | None = None,
+                         network_base: Path | None = None) -> None:
     """
     Boot the student's machine in the FOREGROUND, on the real terminal; return once it powers off.
 
@@ -1301,8 +1302,7 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
     argv = [*apparmor.nspawn_cmd(), "-b", "-q", "-M", machine, f"--setenv=TERM={term}", *term_args,
             *_sound_args(os.environ)]
     if (Path(runner.rootfs) / "etc/systemd/system/hp-docker-host.service").is_file():
-        # Rootless Docker needs its own inotify quota for student (UID 1000).
-        # Include the 100000:65536 subordinate IDs allocated by the Docker recipe.
+        # Isolate the student's inotify quota and include the course's subordinate IDs.
         argv += ["--private-users=0:165536", "--private-users-ownership=off"]
     if user:
         argv.append(f"--setenv=HP_USER={user}")
@@ -1321,7 +1321,9 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
     except (termios.error, ValueError, OSError):
         saved_tty = None
     try:
-        subprocess.run(argv, check=False)
+        from hashpass.runner.podman_network import launch_console  # noqa: PLC0415
+
+        launch_console(argv, machine, network_base, grade_port)
     finally:
         # SAFETY: nspawn leaves the terminal in raw mode and an interrupted/failed boot would
         # otherwise leave the shell "hung"; always restore it. And terminate the machine -- a
@@ -1368,6 +1370,33 @@ def _say_failed_under_emulation(rootfs: Path, *, keep: Path = _ARM_REPORT,
     sys.stderr.write(f"\x1b[2m  отчёт эмуляции: {keep} — пришлите его автору hashpass\x1b[0m\n")
 
 
+def _task_console_network(session: object, store: ImageStore, ref: str, base: Path,
+                          cleanup: contextlib.ExitStack) -> tuple[list[str], dict[Path, str | None] | None, Path | None, Path | None]:
+    """Choose the console's namespace, grading sockets and trusted helper base."""
+    from hashpass.lab.runtime import grade_dir  # noqa: PLC0415
+
+    lab = getattr(session, "lab", None)
+    if lab is not None:
+        return [], lab.sockets, None, None
+    if not (session.student.rootfs / "etc/systemd/system/hp-grade.service").is_file():
+        return [], None, None, None
+
+    # A task may pin its own guest base. Only HashPass's Debian base may run the
+    # network helper on the host network.
+    pinned = store.get(ref).base
+    if pinned:
+        name, _, version = pinned.rpartition(":")
+        if f"{name}:{parse_version(version)[0]}" != base_ref():
+            base = _local_base_layer(store)
+            if base is None:
+                msg = f"Для сети Podman требуется установленный образ {base_ref()}"
+                raise RuntimeError(msg)
+    directory = grade_dir()
+    cleanup.callback(shutil.rmtree, directory)
+    relay = directory / "console.sock"
+    return ["--private-network", f"--bind-ro={relay}:/run/hp-grade.sock"], {relay: None}, base, relay
+
+
 def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR0913
               student_id: str = _DEFAULT_STUDENT,
               on_complete: Callable[[bool, list[dict[str, object]]], None] | None = None,
@@ -1390,12 +1419,16 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
     # every command the student runs, in order; a caller's list is streamed to the pool live
     history = history if history is not None else []
     lab = getattr(session, "lab", None)
+    cleanup = contextlib.ExitStack()
     completed = False
     grader: threading.Thread | None = None
     try:
+        extra, sockets, network_base, relay = _task_console_network(session, store, ref, base, cleanup)
         port, grader = _grade_server(session, router, io.clock, stop, session.meta.readme, history,
-                                     sockets=lab.sockets if lab is not None else None)
-        extra: list[str] = []
+                                     sockets=sockets)
+        if relay is not None:
+            # Only this socket is mounted into the guest. The host directory is private (0700).
+            relay.chmod(0o666)
         if lab is not None:            # a lab: its other machines come up first (spec 2026-11-02)
             machines.reap_orphans()
             if (full := machines.no_room(extra=len(lab.nodes))) is not None:
@@ -1411,7 +1444,8 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
         router.to(_sink_noop)
         grader.start()
         _interactive_console(session.student, user=session.meta.settings.user,
-                             sudo=session.meta.settings.sudo, grade_port=port, extra_args=extra)
+                             sudo=session.meta.settings.sudo, grade_port=port, extra_args=extra,
+                             network_base=network_base)
         stop.set()
         grader.join(timeout=_GRADER_JOIN)
         router.to(io.write)                # final sweep on host stdout (any stage / voice bye at exit)
@@ -1422,6 +1456,7 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
         stop.set()
         if grader is not None and not grader.is_alive() and hasattr(grader, "close_listeners"):
             grader.close_listeners()       # never started (a lab did not come up): its sockets
+        cleanup.close()
         session.teardown()
         # Overlay upper + lower stacks left on disk are ~1 GB per boot and mostly root-owned;
         # without this every `hashpass run` leaks that much into `env.work/run/` and fills /home
@@ -1624,7 +1659,7 @@ def _author_identity(env: Home, io: Io) -> str:
     """
     Return the login whose namespace owns the images built here.
 
-    With a pool configured (`hashpass login` / $HASHPASS_POOL) it is the POOL login, and the
+    With a pool configured (`hashpass login`) it is the POOL login, and the
     local registry service is never started, logged into or pushed to. Only the NAME is needed
     to build (the password matters at push), so no network is touched when possible: a live
     cached token names the user; else the login pool.json remembers from the last successful
@@ -1835,7 +1870,7 @@ def _in_current_course(env: Home, ref: str) -> bool:
 
 def cmd_serve(env: Home, host: str | None = None, port: int | None = None, *,  # noqa: PLR0913
               certfile: str | None = None, keyfile: str | None = None,
-              self_signed: bool = False, reset_admin: bool = False) -> int:
+              self_signed: bool = False, reset_admin: bool = False, web_terminal: bool = False) -> int:
     """
     Run the pool (registry + web); bind the port before seeding an admin.
 
@@ -1854,7 +1889,7 @@ def cmd_serve(env: Home, host: str | None = None, port: int | None = None, *,  #
                          config=load_config(config_path), config_path=config_path,
                          catalog_path=env.registry / "catalog.json",
                          progress_path=env.registry / "progress",
-                         certfile=cert, keyfile=key)   # binds now; a busy port raises here
+                         certfile=cert, keyfile=key, web_terminal=web_terminal)   # binds now; a busy port raises here
     _seed_admin(users, _default_io(), reset=reset_admin)   # only after the port bound successfully
     # A pool runs for weeks: follow `main` while running, not only at launch (same args, never
     # --reset-admin; restarts only when no download is in flight).
@@ -1896,12 +1931,9 @@ def _looks_like_registry_url(url: str) -> bool:
     return "://" in stripped or ":" in stripped or "." in stripped
 
 
-def _prompt_registry(env: Home, registry: str | None, io: Io) -> str:
-    """Resolve the registry URL: explicit arg → saved (pool.json/$HASHPASS_POOL) → prompt once."""
-    url = _pool_url(env, registry) or (io.read("Адрес реестра/пула (URL): ") or "").strip()
-    if not url:
-        msg = "не задан адрес реестра (укажите URL или задайте один раз через login)"
-        raise RuntimeError(msg)
+def _prompt_registry(env: Home, registry: str | None, _io: Io) -> str:
+    """Resolve the registry URL and validate internal overrides."""
+    url = _pool_url(env, registry)
     if not _looks_like_registry_url(url):
         msg = (f"адрес реестра «{url}» не похож на URL "
                "(ожидается host:port, http(s)://host или host.domain)")
@@ -2043,8 +2075,7 @@ def cmd_logout(env: Home, registry: str | None = None, io: Io | None = None) -> 
     """
     Forget the cached pool token; keep the saved pool URL, but clear the remembered login.
 
-    URL resolution mirrors `login` (explicit arg -> $HASHPASS_POOL -> saved pool.json), but never
-    prompts: with no URL known there's nothing to log out of.
+    Use the same registry as login.
     """
     io = io or _default_io()
     url = _pool_url(env, registry)
@@ -2749,9 +2780,32 @@ def save_pool(env: Home, url: str, user: str) -> None:
     _pool_path(env).write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def _pool_url(env: Home, explicit: str | None = None) -> str | None:
-    """Resolve the pool URL: explicit arg -> $HASHPASS_POOL -> saved pool.json."""
-    return explicit or os.environ.get(_ENV_POOL) or load_pool(env).get("url") or None
+def _pool_url(_env: Home, explicit: str | None = None) -> str:
+    """Use the public pool unless an internal caller supplies a registry."""
+    return explicit or POOL_URL
+
+
+def migrate_pool(env: Home) -> None:
+    """Move state from the former public pool address on the first upgraded launch."""
+    from hashpass import my_courses  # noqa: PLC0415
+
+    pool = load_pool(env)
+    previous = pool.get("url")
+    if previous == POOL_URL and not pool.get("local"):
+        return
+    if not pool:
+        return
+    if isinstance(previous, str) and registry_key(previous) in (
+        *LEGACY_POOL_HOSTS, registry_key(POOL_URL),
+    ):
+        cache = CredentialCache(env.creds)
+        old_keys = [previous, *_url_variants(previous)]
+        cache.move(old_keys, POOL_URL, now=time.time())
+        if user := pool.get("user"):
+            course_cache.move_pool(env.root, previous, POOL_URL, user,
+                                   my_courses.current(env.root, previous))
+        my_courses.move_pool(env.root, previous, POOL_URL)
+    save_pool(env, POOL_URL, str(pool.get("user") or "") if not pool.get("local") else "")
 
 
 def _url_variants(url: str) -> list[str]:
@@ -2759,8 +2813,7 @@ def _url_variants(url: str) -> list[str]:
     Equivalent forms of the same pool URL, tried when looking up a cached token.
 
     The cache key is whatever string was passed to `RemoteRegistry(...)` at login time --
-    but `hashpass login "$POOL_URL"` and `hashpass push` (which falls back to
-    pool.json.url or $HASHPASS_POOL) can each spell the same address slightly
+    but `hashpass login "$POOL_URL"` and `hashpass push` can spell the same address slightly
     differently ("https://IP:8080", "IP:8080", trailing slash).  Try all reasonable
     forms so a scheme/slash mismatch doesn't lose the token.
     """
@@ -2801,26 +2854,10 @@ def _student_token(env: Home, url: str) -> str | None:
     return next((t for k in _url_variants(url) if (t := cache.last_token(k)) and token_user(t) == user), None)
 
 
-def cmd_config_pool(env: Home, url: str | None = None, io: Io | None = None) -> int:
-    """
-    Show or set the saved pool address (`hashpass config pool [URL]`).
-
-    Without URL, print the current pool. With URL, save it to pool.json so later runs use it;
-    the scheme is optional (the client tries https then http) — e.g. `config pool 1.2.3.4:8080`.
-    """
+def cmd_config_pool(_env: Home, io: Io | None = None) -> int:
+    """Print the fixed public pool address."""
     io = io or _default_io()
-    if url is None:
-        current = _pool_url(env)
-        io.write(f"текущий пул: {current}\n" if current else "пул не задан\n")
-        return 0
-    url = url.strip()
-    if not url:
-        msg = "укажите адрес пула, например: hashpass config pool 1.2.3.4:8080"
-        raise RuntimeError(msg)
-    pool = load_pool(env)
-    keep_user = str(pool.get("user", "")) if pool.get("url") == url else ""
-    save_pool(env, url, keep_user)   # switching pools drops the stale login hint
-    io.write(f"\x1b[32m✓ пул сохранён\x1b[0m: {url}\n")
+    io.write(f"текущий пул: {POOL_URL}\n")
     return 0
 
 
@@ -2842,10 +2879,7 @@ def _prompt_new_password(io: Io) -> str:
 def cmd_register(env: Home, pool_url: str | None = None, io: Io | None = None) -> int:
     """Register on the pool (only login+password required; a comment -- name, group -- optional)."""
     io = io or _default_io()
-    url = _pool_url(env, pool_url) or (io.read("Адрес пула (URL): ") or "").strip()
-    if not url:
-        msg = "не задан адрес пула (--pool или HASHPASS_POOL)"
-        raise RuntimeError(msg)
+    url = _pool_url(env, pool_url)
     user = _read_login(io)
     comment = ""          # asked per course on joining now (2026-11-04)
     password = _prompt_new_password(io)
@@ -2863,10 +2897,7 @@ def cmd_pool_login(env: Home, pool_url: str | None = None, io: Io | None = None)
     session silently); with no cached token it prompts for login + password directly, as before.
     """
     io = io or _default_io()
-    url = _pool_url(env, pool_url) or (io.read("Адрес пула (URL): ") or "").strip()
-    if not url:
-        msg = "не задан адрес пула (--pool или HASHPASS_POOL)"
-        raise RuntimeError(msg)
+    url = _pool_url(env, pool_url)
     cached_user = _cache_hit_or_forget(env, url, io)
     if cached_user is not None:
         user = _ask_relogin(env, url, io, cached_user)
@@ -2987,11 +3018,6 @@ def _require_pool_identity(env: Home, io: Io) -> tuple[str, str]:
             save_pool(env, url, "")                     # keep the URL, drop the login hint
         else:
             return url, user
-    if not url:
-        url = (io.read("Адрес пула (URL): ") or "").strip()
-        if not url:
-            msg = "не задан адрес пула (HASHPASS_POOL)"
-            raise RuntimeError(msg)
     user = _read_login(io)
     client = RemoteRegistry(url, cache=CredentialCache(env.creds))
     try:
@@ -3097,9 +3123,6 @@ def cmd_course_search(env: Home, query: str = "", io: Io | None = None) -> int:
     from hashpass.library import collect  # noqa: PLC0415
     io = io or _default_io()
     url = _pool_url(env)
-    if not url:
-        msg = "пул не задан — hashpass login --pool <адрес>"
-        raise RuntimeError(msg)
     token = _pool_token(env, url) or ""
     client = RemoteRegistry(url, cache=CredentialCache(env.creds))
     try:
@@ -3171,13 +3194,19 @@ def _outbox_dir(env: Home, url: str, user: str) -> Path:
     return env.root / "outbox" / hashlib.sha256(scope).hexdigest()
 
 
+def pending_attempts(env: Home, url: str, user: str) -> Iterator[Path]:
+    """Include queues saved before the production pool moved from its IP to its domain."""
+    yield from _outbox_dir(env, url, user).glob("*/course-*/*.json")
+    if registry_key(url) in ("hashpass.pro", "hashpass.pro:443"):
+        yield from _outbox_dir(env, "135.106.177.228:8080", user).glob("*/course-*/*.json")
+
+
 def replay_pending(env: Home, url: str, user: str, token: str) -> int:
     """Deliver this account's queued sessions to the courses and architectures they came from."""
     if not (url and user and token) or token_user(token) not in (None, user):
         return 0
     sent = 0
-    root = _outbox_dir(env, url, user)
-    for path in sorted(root.glob("*/course-*/*.json"), key=lambda p: p.name):
+    for path in sorted(pending_attempts(env, url, user), key=lambda p: p.name):
         arch = path.parent.parent.name
         if arch not in SUPPORTED_ARCHES:
             continue
@@ -3538,10 +3567,20 @@ def run_main(parser: argparse.ArgumentParser,
     real_argv = list(argv) if argv is not None else sys.argv[1:]
     args = parser.parse_args(argv)
     student_session = parser.prog == "hashpass" and args.command in (None, "run")
-    if not student_session and args.command != "uninstall":
-        with contextlib.suppress(Exception):   # self-update is best-effort; never block the CLI
-            check_and_update(parser.prog, real_argv)
     try:
+        if args.command == "serve" and args.web_terminal and os.geteuid() != 0:
+            # Authenticate on the operator's terminal before binding any browser endpoint.
+            # sudo uses root's home and executable search path; keep the selected pool separately.
+            pool_root = resolve_root(os.environ, default_home=Path.home()).resolve()
+            settings = [f"HASHPASS_HOME={pool_root}", "PYTHONSAFEPATH=1"]
+            keep = ("HASHPASS_REGISTRY", "HASHPASS_TLS_CAFILE", "HASHPASS_NO_UPDATE")
+            settings.extend(f"{key}={os.environ[key]}" for key in keep if key in os.environ)
+            sys.stderr.write("Запуск веб-терминалов от root. sudo при необходимости запросит пароль здесь.\n")
+            argv_root = ["sudo", "-H", "--", *settings, sys.executable, "-m", _running_module(), *real_argv]
+            os.execvp("sudo", argv_root)  # noqa: S606 — sudo authenticates on the local operator terminal
+        if not student_session and args.command != "uninstall":
+            with contextlib.suppress(Exception):   # self-update is best-effort; never block the CLI
+                check_and_update(parser.prog, real_argv)
         env = build_env()
         if student_session:
             with student_session_update(parser.prog, real_argv):

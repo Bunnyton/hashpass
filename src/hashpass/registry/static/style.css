@@ -353,6 +353,35 @@ a,button,summary,label[for]{cursor:pointer;touch-action:manipulation}
 a.item-card:hover,.item-card:hover{border-color:var(--border-strong);box-shadow:var(--shadow-lg)}
 a.item-card:hover{transform:translateY(-1px)}
 .item-head{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.terminal-launch,.menu.task-launch>summary{display:inline-flex;align-items:center;justify-content:center;flex:none;
+  width:36px;height:36px;border-radius:var(--radius-sm);color:var(--muted);text-decoration:none}
+.terminal-launch .ic,.task-launch>summary .ic{width:18px;height:18px;fill:currentColor;flex:none}
+.terminal-launch:hover,.task-launch[open]>summary{color:var(--text);background:var(--surface2)}
+.has-terminal{position:relative}
+.has-terminal .item-head{padding-inline-end:32px}
+.launch-slot{position:relative;flex:none;width:36px;height:36px;margin-inline-start:auto}
+.card-launch{--target:36px;position:absolute;inset:10px 10px auto auto;width:max-content;height:var(--target);
+  gap:8px;padding-inline:12px calc((var(--target) - 18px)/2);font-size:13px;font-weight:600;
+  clip-path:inset(0 0 0 calc(100% - var(--target)) round var(--radius-sm));
+  transition:clip-path .22s cubic-bezier(.2,.7,.3,1),background-color .18s,color .18s}
+.launch-slot>.card-launch{inset:0 0 auto auto}
+.card-launch span{white-space:nowrap;opacity:0;transition:opacity .15s}
+:is(.has-terminal,.titem):focus-within .card-launch{color:var(--accent-ink);background:var(--accent);
+  clip-path:inset(0 round var(--radius-sm))}
+:is(.has-terminal,.titem):focus-within .card-launch span{opacity:1}
+.card-launch:focus-visible{outline-offset:-3px;outline-color:currentColor}
+@media(hover:hover){
+  :is(.has-terminal,.titem):hover .card-launch{color:var(--accent-ink);background:var(--accent);
+    clip-path:inset(0 round var(--radius-sm))}
+  :is(.has-terminal,.titem):hover .card-launch span{opacity:1}
+}
+@media(pointer:coarse){
+  .card-launch{--target:44px}
+  .launch-slot,.menu.task-launch>summary{width:44px;height:44px}
+}
+@media(prefers-reduced-motion:reduce){.card-launch,.card-launch span{transition:none}}
+.repo-head .task-launch{position:static}
+.task-launch .menu-list{width:min(320px,100%);margin:0}
 .item-title{font-weight:700;font-size:15.5px;color:var(--text);text-decoration:none;word-break:break-word}
 a.item-title:hover{color:var(--accent);text-decoration:underline}
 .item-card .sub{margin:0}
@@ -536,7 +565,7 @@ ol.history .when{color:var(--muted);font-size:13px;min-width:130px;font-variant-
 ol.history .who{display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--text);font-weight:600}
 ol.history .why{color:var(--muted);font-style:italic}
 /* image/task page like a GitHub repository (user 2026-10-23): no tabs, files + README, a sidebar */
-.repo-head{margin:6px 0 18px}
+.repo-head{position:relative;margin:6px 0 18px}
 .repo-head .row{gap:10px;flex-wrap:wrap;align-items:center}
 .repo-title{font-size:22px;font-weight:400;margin:0;letter-spacing:-.01em}
 .repo-title a{color:var(--accent);text-decoration:none}

@@ -59,7 +59,6 @@ def _fake_build_pipeline(monkeypatch, tmp_path) -> None:
 @pytest.mark.tier1
 def test_cmd_build_with_a_pool_configured_hints_push_and_never_pushes_locally(tmp_path, monkeypatch):
     _fake_build_pipeline(monkeypatch, tmp_path)
-    monkeypatch.setenv("HASHPASS_POOL", "http://pool.example:8080")
     monkeypatch.setattr(cli, "_author_identity", lambda _env, _io: "bunnyton")
     monkeypatch.setattr(cli, "_push_image", lambda *_a, **_k: pytest.fail("must not push to the local service"))
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "home")}, default_home=tmp_path)
@@ -75,7 +74,6 @@ def test_cmd_build_with_a_pool_configured_hints_push_and_never_pushes_locally(tm
 @pytest.mark.tier1
 def test_cmd_build_takes_the_folder_of_a_taskfile(tmp_path, monkeypatch):
     _fake_build_pipeline(monkeypatch, tmp_path)
-    monkeypatch.setenv("HASHPASS_POOL", "http://pool.example:8080")
     monkeypatch.setattr(cli, "_author_identity", lambda _env, _io: "bunnyton")
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "home")}, default_home=tmp_path)
     (tmp_path / "lab").mkdir()
@@ -87,7 +85,7 @@ def test_cmd_build_takes_the_folder_of_a_taskfile(tmp_path, monkeypatch):
 
 
 @pytest.mark.tier1
-def test_cmd_build_without_a_pool_pushes_to_the_local_service(tmp_path, monkeypatch):
+def test_cmd_build_without_saved_config_does_not_push_to_a_local_service(tmp_path, monkeypatch):
     _fake_build_pipeline(monkeypatch, tmp_path)
     monkeypatch.delenv("HASHPASS_POOL", raising=False)
     monkeypatch.setattr(cli, "_author_identity", lambda _env, _io: "dev")
@@ -97,7 +95,7 @@ def test_cmd_build_without_a_pool_pushes_to_the_local_service(tmp_path, monkeypa
     imf = tmp_path / "Imagefile"
     imf.write_text(_IMAGE, encoding="utf-8")
     assert cli.cmd_build(env, str(imf), io=cli.Io(read=lambda _p: None, write=lambda _s: None, clock=lambda: "")) == 0
-    assert pushed == ["dev/tool:1"]
+    assert pushed == []
 
 
 @pytest.mark.tier1

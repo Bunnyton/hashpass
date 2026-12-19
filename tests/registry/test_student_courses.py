@@ -81,8 +81,9 @@ def test_add_by_invite_then_catalog_pull_and_credit_through_the_course(pool: _Co
 
 
 @pytest.mark.tier2
-def test_search_courses_from_the_terminal(pool: _Courses, tmp_path: Path) -> None:
+def test_search_courses_from_the_terminal(pool: _Courses, tmp_path: Path, monkeypatch) -> None:
     """User 2026-10-23: «хочу прямо из hashpass искать курсы»."""
+    monkeypatch.setattr(cli, "POOL_URL", pool.url)
     env = _env(tmp_path, pool)
     pool.call("POST", "/courses", "bob", {"name": "git-basics", "title": "Основы Git"})
     said: list[str] = []
@@ -156,8 +157,11 @@ def test_a_task_passed_outside_the_course_counts_there_marked_so(pool: _Courses,
 
 
 @pytest.mark.tier2
-def test_hashpass_run_outside_a_course_reports_the_pass_to_the_profile(pool: _Courses, tmp_path: Path) -> None:
-    """`hashpass run <ref>` not from the current course: no course credit, but a free one."""
+def test_hashpass_run_outside_a_course_reports_the_pass_to_the_profile(
+    pool: _Courses, tmp_path: Path, monkeypatch,
+) -> None:
+    """`hashpass run <ref>` outside the current course gives free credit."""
+    monkeypatch.setattr(cli, "POOL_URL", pool.url)
     env = _env(tmp_path, pool)
     use_course(pool.url, None)
     store = ImageStore(env.images)

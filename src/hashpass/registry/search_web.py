@@ -21,6 +21,7 @@ from flask import Flask, Response, current_app, has_app_context, request, send_f
 
 from hashpass.registry import courses as course_model
 from hashpass.registry.access import can
+from hashpass.registry.course_terminal import playable_tasks
 from hashpass.registry.revisions import revision_version
 from hashpass.registry.web import _env, history_href, pasted_in, pasted_word
 from hashpass.registry.wiki_render import page_title, plain, snippet
@@ -136,8 +137,43 @@ class SearchWeb:
         query = request.query_string.decode("utf-8", "replace")
         return self.server._redirect("/" + (f"?{query}" if query else ""))   # noqa: SLF001
 
+    def terminal_courses(self, user: str, refs: set[str], passed: set[str], *, revision: int | None = None) -> dict[str, str]:
+        """Choose an accessible course per task, preferring the learner's enrolled courses."""
+        if not self.server.web_terminal or not refs:
+            return {}
+        api = self.server.course_api
+        joined = api.enrollments.of(user)
+        courses = sorted(api.courses.all_fresh(), key=lambda c: (c.id not in joined, c.ref))
+        pool = self.server.pool_perms(user)
+        found = {}
+        for course in courses:
+            if not can(user, pool, course, "play"):
+                continue
+            for ref, task in playable_tasks(course, passed):
+                if ref not in refs or ref in found:
+                    continue
+                if revision is not None:
+                    latest = self.server.repo(task["repo"]).latest(task["tag"])
+                    if course_model.effective_n(course, task, latest=latest.n if latest else None) != revision:
+                        continue
+                found[ref] = course.ref
+            if len(found) == len(refs):
+                break
+        return found
+
     def _found(self, user: str | None, role: str | None, q: str) -> dict[str, list[dict]]:
         repos = self.repos(user, q)
+        if user:
+            passed = self.server.passed_refs(user)
+            refs = {f"{r['name']}:{t['tag']}" for r in repos for t in r["tags"] if t["task"]}
+            launches = self.terminal_courses(user, refs, passed)
+            for repo in repos:
+                for tag in repo["tags"]:
+                    if tag["task"]:
+                        ref = f"{repo['name']}:{tag['tag']}"
+                        tag["solved"] = ref in passed
+                        if ref in launches and "terminal" not in repo:
+                            repo["terminal"] = (launches[ref], ref)
         return {"users": self._users(q), "courses": self._courses(user, role, q),
                 "tasks": [r for r in repos if r["task"]], "images": [r for r in repos if not r["task"]],
                 "wiki": self.wikis(user, q)}

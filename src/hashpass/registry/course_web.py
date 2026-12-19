@@ -12,6 +12,7 @@ from flask import Flask, Response, request
 
 from hashpass.registry import perms
 from hashpass.registry.access import can, course_perms
+from hashpass.registry.course_terminal import CourseTerminal
 from hashpass.registry.progress_store import outside_course
 from hashpass.registry.web import _env, history_href, pasted_in, pasted_word, render_profile
 from hashpass.registry.wiki_render import render_page, snippet
@@ -43,8 +44,10 @@ class CourseWeb:
     def __init__(self, server: "PoolServer") -> None:
         """Bind to `server` (its CourseApi is the data source)."""
         self.server = server
+        self.terminal = CourseTerminal(server)
 
     def register(self, app: Flask) -> None:
+        self.terminal.register(app)
         app.add_url_rule("/c", "web_courses", self.courses, methods=["GET"])
         app.add_url_rule("/c/<owner>/<name>", "web_course", self.course, methods=["GET"])
         app.add_url_rule("/c/<owner>/<name>/u/<login>", "web_course_student", self.student, methods=["GET"])
@@ -156,8 +159,10 @@ class CourseWeb:
         may["add"] = may["add"] and not mirror
         givable = perms.givable_extras(course_perms(course, user) | pool)
         view = api._view(course, user, role) if may["view"] else api._peek(course, user)  # noqa: SLF001
+        playable = self.terminal.playable(course, user) if may["play"] else set()
         for block in view.get("blocks") or []:        # «what is this task» for the hover card
             for task in block.get("tasks", []):
+                task["web_run"] = task["ref"] in playable
                 task["about"] = self.server.people.about(str(task.get("revision") or task["ref"]))
                 task["has_wiki"] = self.server._wiki_exists(task["repo"])   # noqa: SLF001  (a «wiki» link in the list)
         pool = self.server._pool_url()                                         # noqa: SLF001

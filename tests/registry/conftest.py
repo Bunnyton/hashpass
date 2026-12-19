@@ -48,7 +48,7 @@ class RunningRegistry:
 
 
 @pytest.fixture
-def registry(tmp_path: Path) -> Iterator[RunningRegistry]:
+def registry(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[RunningRegistry]:
     """Start a localhost registry server on an ephemeral port; shut it down on teardown."""
     store = ImageStore(tmp_path / "srv")
     users = UserStore(tmp_path / "users.json")
@@ -56,7 +56,8 @@ def registry(tmp_path: Path) -> Iterator[RunningRegistry]:
     # Tests of layout/visibility treat published tasks as approved: pool-wide auto-approval on.
     # Moderation tests switch it off (PoolSettings(...).set_auto_approve(on=False)).
     PoolSettings(tmp_path / "pool-settings.json").set_auto_approve(on=True)
-    server = make_server(store, users, _SECRET, catalog_path=catalog_path)
+    server = make_server(store, users, _SECRET, catalog_path=catalog_path,
+                         web_terminal=getattr(request, "param", False))
     host, port = server.server_address
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

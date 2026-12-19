@@ -34,6 +34,22 @@ def _save(root: Path, data: dict[str, dict]) -> None:
     _path(root).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def move_pool(root: Path, previous: str, current: str) -> None:
+    """Preserve the course list and selection when the same pool moves."""
+    old_key, new_key = registry_key(previous), registry_key(current)
+    if old_key == new_key:
+        return
+    data = _load(root)
+    old = data.pop(old_key, None)
+    if old is None:
+        return
+    entry = data.setdefault(new_key, old)
+    entry["mine"] = list(dict.fromkeys([*entry.get("mine", []), *old.get("mine", [])]))
+    entry["current"] = entry.get("current") or old.get("current", "")
+    entry["ids"] = {**old.get("ids", {}), **entry.get("ids", {})}
+    _save(root, data)
+
+
 def mine(root: Path, url: str) -> list[str]:
     """Courses added on this machine for the pool at `url`, in the order they were added."""
     return list(_load(root).get(registry_key(url), {}).get("mine", []))

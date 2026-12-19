@@ -307,8 +307,6 @@ case ":$PATH:" in
   *) echo "Команды установлены в $BIN; этот каталог добавлен в PATH."
      echo "В уже открытом терминале выполните:  $RC_HINT   (или откройте новый терминал)" ;;
 esac
-mkdir -p "$HOME/.hashpass"
-printf '{"url": "%s", "user": ""}\\n' "$POOL" > "$HOME/.hashpass/pool.json"
 __EXTRA__
 echo "Готово. __NEXT__"
 """
@@ -323,7 +321,7 @@ def _install_script(pool_url: str, *, role: str, nxt: str, extra: str = ":") -> 
 
 
 def render_install_script(pool_url: str) -> str:
-    """Return the student install script (installs `hashpass`, seeds the pool URL)."""
+    """Return the student install script for the public pool."""
     return _install_script(pool_url, role="student",
                            nxt="Запустите:  hashpass   (без sudo — пароль sudo он спросит сам)")
 

@@ -181,14 +181,15 @@ def test_cmd_push_prompts_login_when_no_token(registry, tmp_path, monkeypatch):
 
 
 @pytest.mark.tier2
-def test_saved_registry_used_when_omitted(registry, tmp_path, monkeypatch):
+def test_public_registry_used_when_omitted(registry, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     registry.users.add("dev", "s3cr3t", role="admin")
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "home")}, default_home=tmp_path)
     _seed(ImageStore(env.images), tmp_path, "img", (), "I")
     monkeypatch.setattr("getpass.getpass", lambda _p="": "s3cr3t")
     io = cli.Io(read=lambda _p: "dev", write=lambda _s: None, clock=lambda: "")
     assert cli.cmd_login(env, registry.base_url, io) == 0     # saves the URL + token
-    assert cli.cmd_push(env, "img:1") == 0                    # registry omitted -> uses the saved one
+    assert cli.cmd_push(env, "img:1") == 0                    # registry omitted -> uses the public one
 
 
 @pytest.mark.tier2
@@ -293,13 +294,12 @@ def test_cmd_logout_forgets_token_keeps_url(registry, tmp_path, monkeypatch):
 
 
 @pytest.mark.tier2
-def test_cmd_logout_with_no_known_pool(tmp_path, monkeypatch):
-    monkeypatch.delenv("HASHPASS_POOL", raising=False)
+def test_cmd_logout_when_signed_out(tmp_path):
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "home")}, default_home=tmp_path)
     out: list[str] = []
     io = cli.Io(read=lambda _p: None, write=out.append, clock=lambda: "")
     assert cli.cmd_logout(env, None, io) == 0
-    assert "не задан" in "".join(out)
+    assert "токена для https://hashpass.pro не было" in "".join(out)
 
 
 @pytest.mark.tier2
@@ -385,7 +385,7 @@ def test_require_pool_identity_purges_ghost_token_under_every_url_spelling(regis
     cli.save_pool(env, registry.base_url, "dev")
     registry.users.delete("dev")
 
-    monkeypatch.setenv("HASHPASS_POOL", registry.base_url)
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     monkeypatch.setattr("getpass.getpass", lambda _p="": "newpass123!")
 
     def _read(prompt: str) -> str:
@@ -412,6 +412,7 @@ def test_cmd_push_unknown_local_ref_hints_the_namespaced_twin_before_any_login(r
 
 @pytest.mark.tier2
 def test_author_identity_is_the_pool_login_and_never_touches_the_local_registry(registry, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     # With a pool configured, `build` namespaces images by the POOL login: no second login, no
     # local registry process on 127.0.0.1:8080, no auto-push to it.
     monkeypatch.setenv("HASHPASS_REGISTRY", f"http://127.0.0.1:{_free_port()}")   # nothing listens there
@@ -435,7 +436,7 @@ def test_author_identity_asks_the_pool_login_once_when_no_token_is_cached(regist
     monkeypatch.setattr(cli, "_require_login",
                         lambda *_a, **_k: pytest.fail("local registry login must not be asked"))
     registry.users.add("bunnyton", "pw-correct", role="author")
-    monkeypatch.setenv("HASHPASS_POOL", registry.base_url)
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "home")}, default_home=tmp_path)
     monkeypatch.setattr("getpass.getpass", lambda _p="": "pw-correct")
     answers = iter(["bunnyton"])                       # a second prompt would exhaust it
@@ -445,20 +446,20 @@ def test_author_identity_asks_the_pool_login_once_when_no_token_is_cached(regist
 
 
 @pytest.mark.tier1
-def test_author_identity_uses_the_local_registry_only_without_a_pool(tmp_path, monkeypatch):
-    monkeypatch.delenv("HASHPASS_POOL", raising=False)
+def test_author_identity_uses_the_public_login_without_saved_config(tmp_path, monkeypatch):
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "home")}, default_home=tmp_path)
-    monkeypatch.setattr(cli, "_require_login", lambda _env, _io: "dev")
+    monkeypatch.setattr(cli, "_pool_token", lambda _env, _url: None)
     io = cli.Io(read=lambda _p: None, write=lambda _s: None, clock=lambda: "")
-    assert cli._author_identity(env, io) == "dev"                           # noqa: SLF001
-    assert cli._uses_local_service(env)                                     # noqa: SLF001
+    assert not cli._uses_local_service(env)  # noqa: SLF001
+    with pytest.raises(RuntimeError, match="логин обязателен"):
+        cli._author_identity(env, io)  # noqa: SLF001
 
 
 @pytest.mark.tier2
 def test_author_identity_never_registers_an_unknown_login_on_the_pool(registry, tmp_path, monkeypatch):
     # A typo at the build prompt must not create a student account on the live pool (which could
     # never push): build only logs an EXISTING login in; registration is `hashpass register`.
-    monkeypatch.setenv("HASHPASS_POOL", registry.base_url)
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "home")}, default_home=tmp_path)
     monkeypatch.setattr("getpass.getpass", lambda _p="": "pw-correct")
     io = cli.Io(read=lambda _p: "bunnyton-typo", write=lambda _s: None, clock=lambda: "")
@@ -468,13 +469,11 @@ def test_author_identity_never_registers_an_unknown_login_on_the_pool(registry, 
 
 
 @pytest.mark.tier1
-def test_author_identity_offline_uses_the_remembered_pool_login_without_network(tmp_path, monkeypatch):
+def test_author_identity_offline_uses_the_remembered_pool_login_without_network(tmp_path):
     # Expired token + pool unreachable (a train): the namespace only needs the NAME, and pool.json
     # remembers the login of the last successful `hashengine login`; the password is asked at push.
-    dead = f"http://127.0.0.1:{_free_port()}"
-    monkeypatch.setenv("HASHPASS_POOL", dead)
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "home")}, default_home=tmp_path)
-    cli.save_pool(env, dead, "bunnyton")
+    cli.save_pool(env, cli.POOL_URL, "bunnyton")
     out: list[str] = []
     io = cli.Io(read=lambda _p: pytest.fail("must not prompt"), write=out.append, clock=lambda: "")
     assert cli._author_identity(env, io) == "bunnyton"                      # noqa: SLF001

@@ -133,7 +133,7 @@ def test_install_script_targets_pool_and_pip():
     assert "pip install --user" in script
     assert "git+https://" not in script                         # a full clone of the history is slow
     assert "https://github.com/Bunnyton/hashpass/archive/$SHA.tar.gz" in script
-    assert "pool.json" in script
+    assert "pool.json" not in script
     # preflight installs every missing tool before the download; the pip line comes after
     for tool in ("python3", "python3 -m pip --version", "command -v git", "command -v curl",
                  "command -v machinectl"):

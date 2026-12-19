@@ -9,3 +9,4 @@
 /.idea/ export-ignore
 /.obsidian/ export-ignore
 /reports/ export-ignore
+/src/hashpass/version.py export-subst

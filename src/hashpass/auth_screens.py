@@ -51,13 +51,13 @@ TEACHER_SEES = "Команды и их вывод в заданиях видны
 
 
 class LoginScreen(Screen[Session | None]):
-    """Pool address, login, password; «Войти» and «Зарегистрироваться»."""
+    """Login, password; «Войти» and «Зарегистрироваться»."""
 
     CSS = AUTH_CSS
     BINDINGS = [Binding("escape", "app.quit", "Выход")]   # noqa: RUF012
 
-    def __init__(self, env: Home, url: str = "", *, user: str = "", error: str = "") -> None:
-        """Prefill the pool (and login); `error` is shown at once (e.g. the account is gone)."""
+    def __init__(self, env: Home, url: str, *, user: str = "", error: str = "") -> None:
+        """Prefill the login; `error` is shown at once (e.g. the account is gone)."""
         super().__init__()
         self.env = env
         self.url = url
@@ -69,8 +69,7 @@ class LoginScreen(Screen[Session | None]):
         with Center(), Vertical(id="auth-card"):
             yield Static("hashpass", id="auth-title")
             yield Static("Вход", id="auth-sub")
-            yield Label("Адрес пула")
-            yield Input(self.url, placeholder="например 1.2.3.4:8080", id="pool")
+            yield Static(self.url)
             yield Label("Логин")
             yield Input(self.user, placeholder="ваш логин", id="user")
             yield Label("Пароль")
@@ -83,7 +82,7 @@ class LoginScreen(Screen[Session | None]):
 
     def on_mount(self) -> None:
         """Focus the first empty field."""
-        for wid in ("pool", "user", "password"):
+        for wid in ("user", "password"):
             field = self.query_one(f"#{wid}", Input)
             if not field.value:
                 field.focus()
@@ -105,7 +104,7 @@ class LoginScreen(Screen[Session | None]):
             self.submit()
         elif event.button.id == "to-register":
             self.app.push_screen(
-                RegisterScreen(self.env, self.query_one("#pool", Input).value.strip(),
+                RegisterScreen(self.env, self.url,
                                user=self.query_one("#user", Input).value.strip()),
                 callback=self._registered)
 
@@ -118,7 +117,7 @@ class LoginScreen(Screen[Session | None]):
     def submit(self) -> None:
         """Log in with what is typed (in a thread)."""
         self._say("Вхожу…")
-        self._login(self.query_one("#pool", Input).value.strip(),
+        self._login(self.url,
                     self.query_one("#user", Input).value.strip(),
                     self.query_one("#password", Input).value)
 
@@ -144,8 +143,8 @@ class RegisterScreen(Screen[Session | None]):
     CSS = AUTH_CSS
     BINDINGS = [Binding("escape", "back", "Назад ко входу")]   # noqa: RUF012
 
-    def __init__(self, env: Home, url: str = "", *, user: str = "") -> None:
-        """Carry the pool (and a login already typed) over from the login form."""
+    def __init__(self, env: Home, url: str, *, user: str = "") -> None:
+        """Prefill the login from the login form."""
         super().__init__()
         self.env = env
         self.url = url
@@ -156,8 +155,7 @@ class RegisterScreen(Screen[Session | None]):
         with Center(), Vertical(id="auth-card"):
             yield Static("hashpass", id="auth-title")
             yield Static("Регистрация", id="auth-sub")
-            yield Label("Адрес пула")
-            yield Input(self.url, placeholder="например 1.2.3.4:8080", id="pool")
+            yield Static(self.url)
             yield Label("Логин")
             yield Input(self.user, placeholder="латиница, цифры, . _ -", id="user")
             yield Static("", id="login-hint")
@@ -177,7 +175,7 @@ class RegisterScreen(Screen[Session | None]):
 
     def on_mount(self) -> None:
         """Focus the first empty field."""
-        for wid in ("pool", "user", "password"):
+        for wid in ("user", "password"):
             field = self.query_one(f"#{wid}", Input)
             if not field.value:
                 field.focus()
@@ -217,12 +215,12 @@ class RegisterScreen(Screen[Session | None]):
         """Create the account with what is typed (in a thread)."""
         self.query_one("#auth-error", Static).update("Создаю аккаунт…")
         v = {w: self.query_one(f"#{w}", Input).value
-             for w in ("pool", "user", "password", "password2")}
+             for w in ("user", "password", "password2")}
         self._register(v)
 
     @work(thread=True, exclusive=True)
     def _register(self, v: dict[str, str]) -> None:
-        url, user = v["pool"].strip(), v["user"].strip()
+        url, user = self.url, v["user"].strip()
         try:
             token = account.register(self.env, url, user, v["password"], v["password2"],
                                      "", "")

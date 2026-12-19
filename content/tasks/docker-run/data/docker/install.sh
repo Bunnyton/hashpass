@@ -1,32 +1,28 @@
 #!/bin/sh
-# Docker для заданий: пакеты Debian + rootless-демон студента (служба пользователя, запускается
-# при загрузке благодаря linger) + сокет по стандартному адресу /var/run/docker.sock, так что
-# docker работает и без sudo, и с ним. Образы — из /usr/local/share/hp-docker/images.
+# Docker CLI and Compose talk to the lab's socket-activated Podman API.
 set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq docker.io docker-cli docker-buildx rootlesskit slirp4netns uidmap fuse-overlayfs \
-    dbus-user-session iptables curl >/dev/null
+apt-get install -y -qq --no-install-recommends docker-cli docker-compose podman crun catatonit uidmap \
+    netavark aardvark-dns slirp4netns dbus-user-session iptables iproute2 nftables python3 curl >/dev/null
 if [ "$(dpkg --print-architecture)" = arm64 ]; then
-    apt-get install -y -qq --no-install-recommends buildah netavark >/dev/null
+    apt-get install -y -qq --no-install-recommends buildah >/dev/null
 fi
-# системный (root) демон не нужен и не поднимется: сеть машины общая с хостом
-systemctl disable docker.service docker.socket containerd.service >/dev/null 2>&1
-systemctl mask docker.service docker.socket containerd.service >/dev/null 2>&1
-grep -q '^student:' /etc/subuid || echo student:100000:65536 >> /etc/subuid
-grep -q '^student:' /etc/subgid || echo student:100000:65536 >> /etc/subgid
-mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/student
-install -D -m 644 /var/tmp/hp-docker/user/docker.service /etc/systemd/user/docker.service
+# Both CLIs use the system Podman service inside this lab.
+echo 'DOCKER_BUILDKIT=0' >> /etc/environment
+echo 'CONTAINER_HOST=unix:///run/docker.sock' >> /etc/environment
+systemctl mask netavark-dhcp-proxy.socket
+install -D -m 644 /var/tmp/hp-docker/system/socket.conf /etc/systemd/system/podman.socket.d/hashpass.conf
+install -D -m 644 /var/tmp/hp-docker/system/images.conf /etc/systemd/system/podman.service.d/images.conf
+install -D -m 755 /var/tmp/hp-docker/bin/configure-network /usr/local/lib/hp-docker/configure-network
 install -D -m 755 /var/tmp/hp-docker/bin/load-images /usr/local/lib/hp-docker/load-images
-install -D -m 755 /var/tmp/hp-docker/bin/runc /usr/local/lib/hp-docker/bin/runc
-mkdir -p /home/student/.config/systemd/user/default.target.wants
-ln -sf /etc/systemd/user/docker.service /home/student/.config/systemd/user/default.target.wants/docker.service
-# Консоль запрещает keyctl (связки ключей не разделены между контейнерами и хостом), а runc по
-# умолчанию заводит каждому контейнеру свою связку — отключаем это в рантайме демона.
-install -D -m 644 /var/tmp/hp-docker/daemon.json /home/student/.config/docker/daemon.json
-chown -R student:student /home/student/.config
+install -D -m 755 /var/tmp/hp-docker/bin/netavark /usr/local/lib/hp-docker/network/netavark
+install -D -m 644 /var/tmp/hp-docker/bin/publish_ports.py /usr/local/lib/hp-docker/network/publish_ports.py
 install -D -m 644 /var/tmp/hp-docker/system/hp-docker-host.service /etc/systemd/system/hp-docker-host.service
-systemctl enable hp-docker-host.service >/dev/null 2>&1
+install -D -m 644 /var/tmp/hp-docker/system/hp-grade.service /etc/systemd/system/hp-grade.service
+systemctl enable podman.socket hp-grade.service >/dev/null
+install -D -m 644 /var/tmp/hp-docker/containers.conf /etc/containers/containers.conf.d/hashpass.conf
+install -D -m 644 /var/tmp/hp-docker/storage.conf /etc/containers/storage.conf
 mkdir -p /usr/local/share/hp-docker/images
 cp /var/tmp/hp-docker/images/*.tar.gz /usr/local/share/hp-docker/images/
 prepare=/usr/local/lib/hp-docker/prepare-image

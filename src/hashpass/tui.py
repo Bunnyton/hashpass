@@ -38,6 +38,7 @@ from hashpass.auth_screens import LoginScreen
 from hashpass.course_cli import JOIN_COMMENT_QUESTION, origin_said
 from hashpass.course_screen import LINK_PREFIX, AskScreen, CoursePicker
 from hashpass.imagestore.store import ImageStore, registry_key
+from hashpass.pool import LEGACY_POOL_HOSTS, POOL_URL
 from hashpass.registry.remote import PoolUnavailableError, RemoteRegistry
 from hashpass.taskdigest import task_digest
 from hashpass.treekeys import VIM_BINDINGS, vim_walk
@@ -523,10 +524,10 @@ class PoolTUI(App):
         self.notify(f"Добро пожаловать, {self.user}!", severity="information", timeout=4)
 
     def _background_sync(self, *, connected: bool = False) -> None:
-        from hashpass.cli import _outbox_dir  # noqa: PLC0415
+        from hashpass.cli import pending_attempts  # noqa: PLC0415
         if self._sync_worker is not None and self._sync_worker.is_alive():
             return
-        if not connected and not any(_outbox_dir(self.env, self.url, self.user).glob("*/course-*/*.json")):
+        if not connected and not any(pending_attempts(self.env, self.url, self.user)):
             return
         self._sync_worker = threading.Thread(target=self._sync_solutions, args=(self.url, self.user, self.token),
                                              daemon=True)
@@ -593,9 +594,8 @@ class PoolTUI(App):
             except ValueError as exc:
                 self.notify(str(exc), severity="warning", timeout=6)
                 return
-            if registry_key(pool) != registry_key(self.url):
-                self.notify(f"Ссылка ведёт на другой пул ({pool}). Выйдите (q), смените пул: "
-                            f"hashpass login --pool {pool} — и вставьте ссылку снова", timeout=10)
+            if registry_key(pool) not in (registry_key(POOL_URL), *LEGACY_POOL_HOSTS):
+                self.notify(f"Нужна ссылка на курс с {POOL_URL}", timeout=10)
                 return
             self._enter_course(ref, invite)
             return

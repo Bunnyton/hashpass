@@ -99,7 +99,7 @@ def test_register_rejects_unsafe_username(registry):
 def test_cmd_pool_run_submits_on_completion(registry, tmp_path, monkeypatch):
     # Wire the student run->submit path without a real container: stub cmd_run to fire
     # on_complete(True), and assert the pool recorded the pass under the student's identity.
-    monkeypatch.setenv("HASHPASS_POOL", registry.base_url)
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     _publish(registry, tmp_path)
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "stud")}, default_home=tmp_path)
     RemoteRegistry(registry.base_url, cache=CredentialCache(env.creds)).register(
@@ -144,7 +144,7 @@ def _push_fake_base(registry, tmp_path, marker: str) -> str:
 
 
 def _student_env(registry, tmp_path, monkeypatch, who: str):  # noqa: ANN202
-    monkeypatch.setenv("HASHPASS_POOL", registry.base_url)
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / who)}, default_home=tmp_path)
     RemoteRegistry(registry.base_url, cache=CredentialCache(env.creds)).register(
         who, "pass123!", group="G")
@@ -219,7 +219,7 @@ def test_cmd_pool_run_survives_failing_base_download_with_local_base(registry, t
 @pytest.mark.tier2
 def test_rerun_of_a_credited_task_sends_nothing(registry, tmp_path, monkeypatch):
     """A task already credited: the re-run streams no attempt and submits nothing (user, 2026-10-16)."""
-    monkeypatch.setenv("HASHPASS_POOL", registry.base_url)
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     _publish(registry, tmp_path)
     env = cli.build_env({"HASHPASS_HOME": str(tmp_path / "stud")}, default_home=tmp_path)
     RemoteRegistry(registry.base_url, cache=CredentialCache(env.creds)).register(
