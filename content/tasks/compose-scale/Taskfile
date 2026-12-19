@@ -1,4 +1,4 @@
-# compose-scale — масштаб и сети в compose: три витрины shopfront на 8081–8083 (диапазон портов
+# compose-scale — масштаб и сети в compose: три витрины shopfront на 8081–8083 (шлюз
 # + --scale; доза ranges.md на занятый порт) → их число в compose.yaml (deploy.replicas, доза replicas.md при входе) →
 # склад только во внутренней сети private (internal: true), витрины — в private и в public
 # (доза networks.md при входе). Скрипт проверки — копия hp/shop в /usr/local/lib/hp-shop
@@ -35,11 +35,11 @@ stage
   say "Подними магазин из ~/shop с тремя витринами — на портах 8081, 8082 и 8083 машины, и каждая показывает остатки склада"
   solve:
     cd /home/student/shop
-    sed -i 's/"8081:80"/"8081-8083:80"/' compose.yaml
+    sed -i '/^    ports:$/,+1d' compose.yaml
     docker compose up -d --scale shopfront=3
   check live /usr/local/lib/hp-shop/shop three
   neutral ls cat pwd cd vim vi nano
-  on pass say "Три одинаковых контейнера: shop-shopfront-1, -2, -3. Перед ними обычно ставят балансировщик — он раздаёт покупателей по витринам."
+  on pass say "Шлюз отправляет запрос с 8081 на первую витрину, с 8082 на вторую, с 8083 на третью. На каждом порту /replica.txt показывает имя ответившего контейнера."
   hint output "port is already allocated" read ranges.md
   hint output "address already in use" read ranges.md
   hint tries 5 say "Сколько контейнеров одного сервиса поднимать, compose спрашивает ключом у up. Что пишет docker compose up --help про scale?"
@@ -61,7 +61,7 @@ stage
   say "Склад не должен видеть интернет и быть доступен никому, кроме витрин: держи его только во внутренней сети private, а витрины — в private и в обычной сети public"
   solve:
     cd /home/student/shop
-    printf '%s\n' 'services:' '  stock:' '    image: stock' '    networks: [private]' '  shopfront:' '    image: shopfront' '    deploy:' '      replicas: 3' '    ports:' '      - "8081-8083:80"' '    networks: [private, public]' 'networks:' '  private:' '    internal: true' '  public:' > compose.yaml
+    printf '%s\n' 'services:' '  stock:' '    image: stock' '    networks: [private]' '  shopfront:' '    image: shopfront' '    deploy:' '      replicas: 3' '    networks: [private, public]' 'networks:' '  private:' '    internal: true' '  public:' > compose.yaml
     docker compose up -d
   check live /usr/local/lib/hp-shop/shop networks
   neutral ls cat pwd cd vim vi nano

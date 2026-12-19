@@ -32,7 +32,9 @@ stage
   solve docker history wiki
   accept cmd "docker history" ok
   accept cmd "docker image history" ok
-  accept output "COPY www"
+  # BuildKit records the source path; Buildah records a digest for the copied directory.
+  accept output "COPY (www /www|dir:[0-9a-f]+)"
+  accept output "CMD .*httpd"
   neutral ls cat pwd cd
   on pass say "Внизу — слои busybox, над ними COPY с сайтом. Busybox на машине хранится один раз, сколько бы образов на нём ни стояло."
   hint output "No such image" say "Какие образы есть на машине, покажет docker images."
@@ -71,7 +73,7 @@ stage
     printf '%s\n' 'FROM busybox' 'COPY deps.txt install-deps.sh /app/' 'RUN sh /app/install-deps.sh' 'COPY . /app' 'CMD ["sh", "/app/app.sh"]' > /home/student/shop/Dockerfile
     docker build -t shop /home/student/shop
   accept cmd "docker build" ok
-  check live d=$(mktemp -d) && cp -a /home/student/shop/. "$d" && echo "Проверка;1" >> "$d/prices.txt" && out=$(docker build --progress=plain -t shop-probe "$d" 2>&1) && docker run --rm shop-probe | grep -q "Проверка" && ! printf '%s' "$out" | grep -q "ставлю"; rc=$?; docker rmi -f shop-probe >/dev/null 2>&1; rm -rf "$d"; exit $rc
+  check live d=$(mktemp -d) && cp -a /home/student/shop/. "$d" && echo "Проверка;1" >> "$d/prices.txt" && out=$(docker build -t shop-probe "$d" 2>&1) && docker run --rm shop-probe | grep -q "Проверка" && ! printf '%s' "$out" | grep -q "ставлю"; rc=$?; docker rmi -f shop-probe >/dev/null 2>&1; rm -rf "$d"; exit $rc
   neutral ls cat pwd cd vim vi nano
   on pass say "Теперь правка цен — пара секунд: библиотеки лежат в слое, который не меняется."
   hint output "ставлю" say "Библиотеки опять ставились. Сразу после перестановки так и будет — кэша для нового порядка ещё нет: поправь цену и собери снова. А если Dockerfile прежний — что в нём стоит выше RUN?"

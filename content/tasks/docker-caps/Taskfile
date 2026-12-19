@@ -18,6 +18,8 @@ run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/pin
 copy data/files.tar.gz /usr/local/share/hp-docker/images/files.tar.gz
 copy data/files-src /var/tmp/files-src
 run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/files.tar.gz files:latest docker-archive:/usr/local/share/hp-docker/images/busybox.tar.gz /var/tmp/files-src && rm -rf /var/tmp/files-src
+# Docker allows an unprivileged process to bind port 80 inside its own network namespace.
+copy data/http-port.conf /etc/containers/containers.conf.d/http-port.conf
 copy hp/caps /usr/local/lib/hp-caps/caps
 run chmod 755 /usr/local/lib/hp-caps /usr/local/lib/hp-caps/caps
 

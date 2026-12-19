@@ -2,12 +2,11 @@
 # одной командой, витрина с опубликованным портом показывает остатки (сервис склада обязан
 # зваться stock — так его ищет витрина) → подключить ~/shop/stock в /www склада (доза
 # volumes.md при входе), витрина показывает свежие остатки «100 шт.» → docker compose down.
-# Пакет docker-compose ставится при сборке (плагин `docker compose`). Продолжает docker-network.
+# Плагин `docker compose` входит в общую базу. Продолжает docker-network.
 
 image docker-compose:1
 from docker-network:1
 
-run apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker-compose >/dev/null
 run docker compose version
 # data: data/shop — руками
 copy data/shop /home/student/shop
@@ -34,7 +33,7 @@ stage
     cd /home/student/shop
     printf '%s\n' 'services:' '  stock:' '    image: stock' '  shopfront:' '    image: shopfront' '    ports:' '      - "8080:80"' > compose.yaml
     docker compose up -d
-  check live docker ps -q --filter label=com.docker.compose.service=shopfront | while read c; do docker port "$c" 80/tcp; done | sed 's/.*://' | while read p; do curl -fs "http://127.0.0.1:$p/"; done | grep -q "шт\."
+  check live docker ps -q --filter label=com.docker.compose.service=shopfront | while read c; do docker port "$c" 80/tcp; done | sed 's/.*://' | { while read p; do for delay in 0 1 1 1; do sleep "$delay"; curl -fs "http://127.0.0.1:$p/" | grep -q "шт\." && exit 0; done; done; exit 1; }
   neutral ls cat pwd cd vim vi nano
   on pass say "Ни одной docker network create: compose завёл сеть shop_default сам и подключил к ней оба сервиса."
   hint output "no configuration file provided" say "compose ищет compose.yaml в текущем каталоге. Где ты сейчас и где файл?"
@@ -49,7 +48,7 @@ stage
     cd /home/student/shop
     printf '%s\n' 'services:' '  stock:' '    image: stock' '    volumes:' '      - ./stock:/www' '  shopfront:' '    image: shopfront' '    ports:' '      - "8080:80"' > compose.yaml
     docker compose up -d
-  check live docker ps -q --filter label=com.docker.compose.service=shopfront | while read c; do docker port "$c" 80/tcp; done | sed 's/.*://' | while read p; do curl -fs "http://127.0.0.1:$p/"; done | grep -q "100 шт\."
+  check live docker ps -q --filter label=com.docker.compose.service=shopfront | while read c; do docker port "$c" 80/tcp; done | sed 's/.*://' | { while read p; do for delay in 0 1 1 1; do sleep "$delay"; curl -fs "http://127.0.0.1:$p/" | grep -q "100 шт\." && exit 0; done; done; exit 1; }
   neutral ls cat pwd cd vim vi nano
   on enter read volumes.md
   on pass say "Остатки меняют в файле на машине — склад отдаёт их сразу, без перезапуска."

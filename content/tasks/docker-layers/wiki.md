@@ -57,7 +57,7 @@ tags: docker, dockerfile, слои, кэш, сборка
 4. Как только один слой новый, **все инструкции ниже** выполняются заново: они строились
    поверх старого.
 
-Смотреть удобно с `--progress=plain` — сборка печатается целиком, с выводом RUN.
+В учебной машине `docker build` сразу печатает вывод RUN и помечает повторно использованные слои строкой `Using cache`. В Docker с BuildKit тот же вывод можно посмотреть с ключом `--progress=plain`.
 
 ## Пример: кофейня, которая долго собирается
 
@@ -68,9 +68,9 @@ tags: docker, dockerfile, слои, кэш, сборка
     RUN sh /app/install.sh
     CMD ["sh", "/app/main.sh"]
 
-Дописали строчку в меню и пересобрали:
+Дописали строчку в меню и пересобрали. Ниже пример вывода с BuildKit:
 
-    $ time docker build --progress=plain -t mytest-cafe .
+    $ time docker build -t mytest-cafe .
     #6 [2/3] COPY . /app
     #6 DONE 0.1s
     #7 [3/3] RUN sh /app/install.sh

@@ -1,0 +1,17 @@
+services:
+  gateway:
+    image: busybox
+    volumes:
+      - ./gateway.sh:/gateway.sh:ro
+    command: ["sh", "/gateway.sh"]
+    environment:
+      PROJECT: ${COMPOSE_PROJECT_NAME}
+    ports:
+      - "8081:8081"
+      - "8082:8082"
+      - "8083:8083"
+    networks: [public]
+  shopfront:
+    command: ["sh", "-c", "mkdir -p /www && hostname > /www/replica.txt && exec sh /app/shopfront.sh"]
+networks:
+  public:

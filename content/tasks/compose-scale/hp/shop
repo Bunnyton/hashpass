@@ -4,8 +4,20 @@
 dir=/home/student/shop
 fronts() { docker ps -q --filter label=com.docker.compose.service=shopfront; }
 three_pages() {
-    [ "$(fronts | wc -l)" -eq 3 ] || return 1
-    for p in 8081 8082 8083; do curl -fs "http://127.0.0.1:$p/" | grep -q 'шт\.' || return 1; done
+    replicas=$(fronts)
+    [ "$(printf '%s\n' "$replicas" | wc -l)" -eq 3 ] || return 1
+    expected=$(docker inspect -f '{{.Config.Hostname}}' $replicas | sort -u)
+    [ "$(printf '%s\n' "$expected" | wc -l)" -eq 3 ] || return 1
+    for delay in 0 1 1 1; do
+        sleep "$delay"
+        actual=$(
+            for p in 8081 8082 8083; do
+                curl -fs "http://127.0.0.1:$p/" | grep -q '42 шт\.' || exit 1
+                curl -fs "http://127.0.0.1:$p/replica.txt" || exit 1
+            done
+        ) && [ "$(printf '%s\n' "$actual" | sort -u)" = "$expected" ] && return 0
+    done
+    return 1
 }
 nets() { docker inspect -f '{{range $n, $v := .NetworkSettings.Networks}}{{$n}}{{println}}{{end}}' "$1" | sed '/^$/d'; }
 internal() { [ "$(docker network inspect -f '{{.Internal}}' "$1")" = true ]; }

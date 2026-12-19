@@ -60,12 +60,14 @@ stage
 
 stage
   say "Сервис cruncher съедает ядро процессора целиком. Запусти его в фоне под именем cruncher, не больше чем на половину ядра, и посмотри его нагрузку в docker stats"
-  solve docker run -d --name cruncher --cpus 0.5 cruncher
+  solve:
+    docker run -d --name cruncher --cpus 0.5 cruncher
+    docker stats --no-stream cruncher
   accept cmd "docker stats"
   check live [ "$(docker inspect -f '{{.HostConfig.NanoCpus}}' cruncher 2>/dev/null)" = 500000000 ]
   neutral ls cat pwd cd
   on enter read cpu.md
-  on pass say "Около 50 % — и не больше, сколько бы cruncher ни старался. Память, процессор, число процессов — всё это cgroups, и так же их ставят в compose и Kubernetes."
+  on pass say "Ядро даёт cruncher половину процессорного времени за каждый период. Квоту показывает docker exec cruncher cat /sys/fs/cgroup/cpu.max. Память, процессор, число процессов — всё это cgroups, и так же их ставят в compose и Kubernetes."
   hint output "is already in use" say "Имя cruncher уже занято. docker ps -a — и убери старый."
   hint tries 5 say "Что пишет docker run --help про cpus?"
 

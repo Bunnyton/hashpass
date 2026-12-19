@@ -37,7 +37,7 @@ read brief.md
 stage
   say "Запусти склад — образ stock — в фоне под именем stock"
   solve docker run -d --name stock stock
-  check live [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' stock 2>/dev/null)" = "true stock" ]
+  check live [ "$(docker inspect -f '{{.State.Running}} {{.Image}}' stock 2>/dev/null)" = "true $(docker image inspect -f '{{.Id}}' stock)" ]
   neutral ls cat pwd cd
   on pass say "Склад слушает порт 80 внутри своего контейнера. Наружу его никто не публиковал — и не надо: снаружи к складу не ходят."
   hint output "is already in use" say "Имя stock уже занято другим контейнером. Посмотри docker ps -a."
@@ -51,7 +51,7 @@ stage
     docker run --rm --network shop busybox wget -qO- http://stock/stock.txt
   accept cmd "docker run" ok
   accept output "Склад «Пельменя»: на связи"
-  check live docker inspect -f '{{range $n, $v := .NetworkSettings.Networks}}{{$n}}{{println}}{{end}}' stock | grep -qvx bridge
+  check live docker inspect -f '{{range $n, $v := .NetworkSettings.Networks}}{{$n}}{{println}}{{end}}' stock | grep -Eqvx 'bridge|podman'
   neutral ls cat pwd cd
   on pass say "Адресную книгу сети держит сам docker: перезапустишь склад — IP сменится, а имя stock останется."
   hint output "bad address" read network.md

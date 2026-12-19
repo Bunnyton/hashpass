@@ -1,7 +1,9 @@
 services:
   stock:
     image: stock
+    networks: [public]
   shopfront:
     image: shopfront
+    networks: [public]
     ports:
       - "8081:80"

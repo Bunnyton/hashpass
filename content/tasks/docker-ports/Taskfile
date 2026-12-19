@@ -57,8 +57,9 @@ stage
   solve:
     docker run -d -P wiki
     docker ps --filter ancestor=wiki
+    docker port "$(docker ps -lq)" 80/tcp
   accept output "(0\.0\.0\.0|\[::\]):(3[2-9][0-9]{3}|[4-6][0-9]{4})"
-  check live for p in $(docker ps --filter ancestor=wiki --format '{{.Ports}}' | grep -o ':[0-9]*->80/tcp' | sed 's/^:\([0-9]*\)->.*/\1/'); do [ "$p" -ge 32768 ] && curl -fs "http://127.0.0.1:$p/" | grep -q "Вики отдела эксплуатации" && exit 0; done; exit 1
+  check live for c in $(docker ps -q --filter ancestor=wiki:latest); do for p in $(docker port "$c" 80/tcp | sed 's/.*://'); do [ "$p" -ge 32768 ] && curl -fs "http://127.0.0.1:$p/" | grep -q "Вики отдела эксплуатации" && exit 0; done; done; exit 1
   neutral ls cat pwd cd
   on pass say "Порт, который выбрал docker, другой при каждом запуске. Поэтому -P хорош для опытов, а для людей порт всегда пишут явно."
   hint tries 5 say "Какой ключ docker run публикует порты, не называя их? docker run --help, ищи publish."
