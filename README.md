@@ -65,7 +65,7 @@ hashpass push <логин>/showcase:1 --task 1 --title "Первое задан�
 
 ## Требования
 
-- Python 3.13.
+- Python 3.13. Для установки через `make install` нужен модуль `venv` (в Debian с системным Python — пакет `python3-venv`).
 - `systemd-nspawn` (пакет `systemd-container`) + `overlayfs` — чтобы **запускать** задания.
 - `hashpass build base` собирает Debian trixie для AMD64 и ARM64. При первом запуске
   сборщик скачивает недостающие файловые системы из официального образа Debian и проверяет

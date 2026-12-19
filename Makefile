@@ -6,9 +6,9 @@ TIER3_TMPDIR := /var/tmp/hp-pytest
 .DEFAULT_GOAL := help
 .PHONY: help install install-student update uninstall test test-tier3 lint clean
 
-# --user -> ~/.local (not system); --break-system-packages for Debian PEP 668;
-# --root-user-action=ignore silences pip's root warning (the pool is often run as root).
-PIP_INSTALL := $(PY) -m pip install --user -e . --break-system-packages --root-user-action=ignore
+# Keep the server and its ttyd workers on the same Python when sudo changes HOME.
+INSTALL_VENV := $(HOME)/.local/share/hashpass/make-venv
+BIN_DIR := $(HOME)/.local/bin
 ACTIVATE_ENGINE := mkdir -p "$(HOME)/.hashengine" && touch "$(HOME)/.hashengine/engine.enabled"
 
 help:
@@ -22,21 +22,27 @@ help:
 	@echo "make clean       — убрать __pycache__ / *.pyc"
 
 install:
-	$(PIP_INSTALL)
+	$(PY) -m venv "$(INSTALL_VENV)"
+	"$(INSTALL_VENV)/bin/python" -m pip install -e .
+	mkdir -p "$(BIN_DIR)"
+	ln -sfn "$(INSTALL_VENV)/bin/hashpass" "$(BIN_DIR)/hashpass"
+	ln -sfn "$(INSTALL_VENV)/bin/hashengine" "$(BIN_DIR)/hashengine"
 	$(ACTIVATE_ENGINE)
 
 # One command to update: autostash puts any local changes aside and restores them, so a
 # fast-forward is never blocked and you never have to clean the tree by hand.
 update:
 	git pull --ff-only --autostash
-	$(PIP_INSTALL)
-	$(ACTIVATE_ENGINE)
+	$(MAKE) install
 
 # Placeholder: one distribution still ships both scripts; the real student-only pip
 # distribution (only the `hashpass` command, no engine code) lands with Phase 8.
 install-student: install
 
 uninstall:
+	rm -f "$(BIN_DIR)/hashpass" "$(BIN_DIR)/hashengine"
+	rm -rf "$(INSTALL_VENV)"
+	# Also remove the package left by older pip --user installs.
 	-$(PY) -m pip uninstall -y hashpass --break-system-packages --root-user-action=ignore
 
 test:
