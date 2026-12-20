@@ -23,6 +23,7 @@ _MAPPING = re.compile(r"(?:[a-f0-9]{12,64}\s+)?\d+/(tcp|udp) -> 0\.0\.0\.0:(\d{1
 _POLL_MIN = 2.0      # seconds between two asks right after the student ran a command
 _POLL_MAX = 15.0     # ... and once nothing has happened for a while
 _ASK_TIMEOUT = 10.0  # an emulated guest can be busy building an image
+_SESSION_RETRY = 300.0  # a session that did not come up is tried again after this, not on every ask
 _READY = b"hp-ready"  # the guest loop's first line: from here on nothing eats the request
 # The guest side of the port session: it says it is ready once its login is through, then answers
 # one `podman port --all` per line read, closed by a lone «.».
@@ -47,8 +48,22 @@ def _published_ports(output: str, grade_port: int) -> set[tuple[str, int]]:
     return ports
 
 
+def _login(machine: str) -> list[str]:
+    return ["sudo", "machinectl", "shell", f"student@{machine}"]
+
+
 def _ask_argv(machine: str) -> list[str]:
-    return ["sudo", "machinectl", "shell", f"student@{machine}", "/bin/sh", "-c", _LOOP, "sh", *_PODMAN_PORTS]
+    return [*_login(machine), "/bin/sh", "-c", _LOOP, "sh", *_PODMAN_PORTS]
+
+
+def _fresh_ask(machine: str) -> str | None:
+    """Ask once through a fresh login: how the preview always worked before the session was kept open."""
+    try:
+        found = subprocess.run([*_login(machine), *_PODMAN_PORTS], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, errors="replace", check=False, timeout=_ASK_TIMEOUT)
+    except subprocess.TimeoutExpired:  # an emulated guest can be busy building an image
+        return None
+    return found.stdout if found.returncode == 0 else None
 
 
 class _PortAsker:
@@ -60,11 +75,17 @@ class _PortAsker:
     percent of a core on a fast machine, far more on a slow or emulated one (2026-12-20), all of
     it competing with the console's own hooks. The session is opened once and `podman port`
     answers on request. One that hangs or dies is closed and opened again on the next ask.
+    `ready` says whether the last one logged in at all: the session was tried live on one
+    systemd + sudo pair only, and a machine where it never comes up is asked through a fresh
+    login instead (`_fresh_ask`) -- at once, once a session has just failed to come up; it is
+    tried again after `_SESSION_RETRY`, not on every ask.
     """
 
     def __init__(self, machine: str) -> None:
         self._argv = _ask_argv(machine)
         self._proc: subprocess.Popen[bytes] | None = None
+        self.ready = False
+        self._retry_at = 0.0
 
     def _open(self) -> subprocess.Popen[bytes]:
         self._proc = subprocess.Popen(self._argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -73,11 +94,19 @@ class _PortAsker:
 
     def answer(self) -> str | None:
         """`podman port --all` as the student sees it; None when the guest did not answer in time."""
+        self.ready = False
+        if self._proc is None and time.monotonic() < self._retry_at:
+            return None                         # a session did not come up just now on this machine
         try:
             if self._proc is None:
                 # A request written while the login is still running is swallowed by it: the
                 # guest loop announces itself, and only then is it asked.
-                self._read(self._open(), _READY)
+                try:
+                    self._read(self._open(), _READY)
+                except TimeoutError:            # logged in, but never said so: not this machine's way
+                    self._retry_at = time.monotonic() + _SESSION_RETRY
+                    raise
+            self.ready = True
             self._proc.stdin.write(b"\n")
             self._proc.stdin.flush()
             return self._read(self._proc, b".")
@@ -220,6 +249,8 @@ def _preview(console: subprocess.Popen, helper: subprocess.Popen, *, machine: st
                 # Withdraw unconfirmed forwards if the engine is unavailable.
                 woke.clear()                    # a command that lands during the ask counts
                 answer = asker.answer()
+                if answer is None and not asker.ready:
+                    answer = _fresh_ask(machine)   # this machine cannot keep a login open
                 ports = _published_ports(answer, grade_port) if answer is not None else set()
                 _sync(api, forwarded, ports, warned)
                 interval = _POLL_MIN if woke.wait(timeout=interval) else min(interval * 2, _POLL_MAX)

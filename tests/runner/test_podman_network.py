@@ -108,10 +108,11 @@ def test_the_session_runs_podman_port_as_the_student():
 
 @pytest.mark.tier1
 def test_a_hung_or_dead_session_is_closed_and_asked_again_later(monkeypatch):
-    # An emulated guest can be busy building an image: the ask gives up, the session is closed,
-    # and the next ask opens a fresh one.
+    # An emulated guest can be busy building an image, and a session can die between two asks:
+    # the ask gives up, the session is closed, and the next ask opens a fresh one.
     monkeypatch.setattr(network, "_ASK_TIMEOUT", 0.3)
-    scripts = iter([["cat"], ["true"]])
+    hung = ["/bin/sh", "-c", 'printf "hp-ready\\n"; IFS= read -r line; sleep 30']
+    scripts = iter([hung, ["true"]])
     monkeypatch.setattr(network, "_ask_argv", lambda _machine: next(scripts))
     sessions = []
     real_popen = subprocess.Popen
@@ -122,11 +123,57 @@ def test_a_hung_or_dead_session_is_closed_and_asked_again_later(monkeypatch):
 
     monkeypatch.setattr(network.subprocess, "Popen", popen)
     asker = _PortAsker("hp-test")
-    assert asker.answer() is None                      # `cat` never says «.»: hung
-    assert sessions[0].poll() is not None              # ... and was closed
+    assert asker.answer() is None                      # logged in, but `podman port` never came back
+    assert asker.ready
+    assert sessions[0].poll() is not None              # ... and the session was closed
     assert asker.answer() is None                      # `true` is gone at once: dead
     assert len(sessions) == 2  # noqa: PLR2004
     asker.close()
+
+
+def _preview_turns(monkeypatch, session_argv: list[str], turns: int) -> tuple[Mock, Mock, Mock]:
+    """
+    Run `turns` of the preview over a machine whose port session runs `session_argv`.
+
+    Returns the sync, the fresh one-shot asks and the sessions opened.
+    """
+    monkeypatch.setattr(network, "_ASK_TIMEOUT", 0.3)
+    monkeypatch.setattr(network, "_ask_argv", lambda _machine: session_argv)
+    fresh = Mock(return_value=subprocess.CompletedProcess([], 0, stdout="80/tcp -> 0.0.0.0:8001"))
+    monkeypatch.setattr(network.subprocess, "run", fresh)
+    sessions = Mock(wraps=subprocess.Popen)
+    monkeypatch.setattr(network.subprocess, "Popen", sessions)
+    sync = Mock()
+    monkeypatch.setattr(network, "_sync", sync)
+    console, helper = Mock(), Mock()
+    console.poll.side_effect = [None] * turns + [0]
+    helper.poll.return_value = None
+    asked = threading.Event()
+    asked.wait = Mock(return_value=True)
+    _preview(console, helper, machine="hp-test", grade_port=41234, api=Mock(), activity=asked)
+    return sync, fresh, sessions
+
+
+@pytest.mark.tier1
+def test_a_machine_that_cannot_keep_a_login_open_is_asked_through_a_fresh_one(monkeypatch):
+    # The kept-open session was tried live on one systemd + sudo pair only. Where a machine's
+    # `machinectl shell` cannot keep one open (it never says it is ready, or dies at once), the
+    # ports are still asked for the way they always were: a fresh login per ask.
+    sync, fresh, sessions = _preview_turns(monkeypatch, ["sleep", "30"], turns=3)   # never says «hp-ready»
+    assert sync.call_args.args[2] == {("tcp", 8001)}
+    assert fresh.call_args.args[0][:5] == ["sudo", "machinectl", "shell", "student@hp-test",
+                                            "/usr/bin/podman"]
+    assert (fresh.call_count, sessions.call_count) == (3, 1)   # each turn asked; the session tried once
+
+
+@pytest.mark.tier1
+def test_a_busy_guest_is_not_asked_twice(monkeypatch):
+    # Logged in fine, but `podman port` did not come back (an emulated guest building an image):
+    # a fresh login would wait just as long.
+    hung = ["/bin/sh", "-c", 'printf "hp-ready\\n"; IFS= read -r line; sleep 30']
+    sync, fresh, _sessions = _preview_turns(monkeypatch, hung, turns=1)
+    assert sync.call_args.args[2] == set()
+    fresh.assert_not_called()
 
 
 @pytest.mark.tier1
