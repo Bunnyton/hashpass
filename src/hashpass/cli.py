@@ -31,7 +31,7 @@ try:
     import readline
 except ImportError:                       # pragma: no cover - readline is optional
     readline = None
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -2058,10 +2058,12 @@ def cmd_login(env: Home, registry: str | None = None, io: Io | None = None, *,
     cached_user = _cache_hit_or_forget(env, url, io)
     if cached_user is not None:
         if if_needed:
+            recover_login_grades(env, url, cached_user, _pool_token(env, url) or "")
             io.write(f"\x1b[2m✓ уже вошли: {cached_user} (токен в кэше)\x1b[0m\n")
             return 0
         user = _ask_relogin(env, url, io, cached_user)
         if user is None:
+            recover_login_grades(env, url, cached_user, _pool_token(env, url) or "")
             io.write(f"\x1b[2m✓ остаёмся: {cached_user}\x1b[0m\n")
             return 0
     else:
@@ -2078,6 +2080,7 @@ def cmd_login(env: Home, registry: str | None = None, io: Io | None = None, *,
     except RuntimeError as exc:
         io.write(f"{exc}\n")
         return 1
+    recover_login_grades(env, url, user, _pool_token(env, url) or "")
     return 0
 
 
@@ -2912,17 +2915,19 @@ def cmd_pool_login(env: Home, pool_url: str | None = None, io: Io | None = None)
     if cached_user is not None:
         user = _ask_relogin(env, url, io, cached_user)
         if user is None:
+            recover_login_grades(env, url, cached_user, _pool_token(env, url) or "")
             io.write(f"\x1b[2m✓ остаёмся: {cached_user}\x1b[0m\n")
             return 0
     else:
         user = (io.read("логин: ") or "").strip()
     password = getpass.getpass("пароль: ")
     try:
-        RemoteRegistry(url, cache=CredentialCache(env.creds)).login(user, password)
+        token = RemoteRegistry(url, cache=CredentialCache(env.creds)).login(user, password)
     except urllib.error.URLError as exc:
         io.write(f"вход не выполнен: {exc}\n")
         return 1
     save_pool(env, url, user)
+    recover_login_grades(env, url, user, token)
     io.write(f"\x1b[32m✓ вход выполнен\x1b[0m: {user}\n")
     return 0
 
@@ -3215,8 +3220,39 @@ def replay_pending(env: Home, url: str, user: str, token: str) -> int:
     """Deliver this account's queued sessions to the courses and architectures they came from."""
     if not (url and user and token) or token_user(token) not in (None, user):
         return 0
+    return _replay_files(url, token, pending_attempts(env, url, user))
+
+
+def recover_login_grades(env: Home, url: str, user: str, token: str, *, include_pending: bool = False) -> int:
+    """Once per account on this device, retry original submissions from all public pool addresses."""
+    public = url.lower().rstrip("/") in (POOL_URL, f"{POOL_URL}:443")
+    if not public or not user or not token or token_user(token) != user:
+        return replay_pending(env, url, user, token) if include_pending else 0
+    marker = _outbox_dir(env, POOL_URL, user) / "recovered-2026-11-21"
+    if marker.is_file():
+        return replay_pending(env, url, user, token) if include_pending else 0
+
+    # AttemptUploader names durable records with time.time_ns() when grading finishes.
+    cutoff_ns = 1_795_294_800_000_000_000  # 2026-11-22 00:00 in Moscow
+    recent = set()
+    for origin in (POOL_URL, *LEGACY_POOL_HOSTS):
+        for path in _outbox_dir(env, origin, user).glob("*/course-*/*.json"):
+            timestamp = path.name.partition("-")[0]
+            if timestamp.isascii() and timestamp.isdigit() and int(timestamp) >= cutoff_ns:
+                recent.add(path)
+    paths = recent.union(pending_attempts(env, url, user)) if include_pending else recent
+    sent = _replay_files(url, token, paths)
+    if not any(path.exists() for path in recent):
+        with contextlib.suppress(OSError):   # read-only home: login still works
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+    return sent
+
+
+def _replay_files(url: str, token: str, paths: Iterable[Path]) -> int:
+    """Keep send order across the original courses and architectures."""
     sent = 0
-    for path in sorted(pending_attempts(env, url, user), key=lambda p: p.name):
+    for path in sorted(paths, key=lambda p: p.name):
         arch = path.parent.parent.name
         if arch not in SUPPORTED_ARCHES:
             continue
@@ -3357,6 +3393,7 @@ def cmd_pool_home(env: Home, io: Io | None = None) -> int:  # noqa: C901  (TTY b
                      "Текстовое меню ниже.\x1b[0m\n")
     url, user = _require_pool_identity(env, io)
     token = _student_token(env, url) or ""
+    recover_login_grades(env, url, user, token)
     # No blocking pull at startup — a task's image is fetched on demand by cmd_pool_run.
     while True:
         rows = pool_status(env, url, token, user)

@@ -19,6 +19,7 @@ import time
 import urllib.error
 import uuid
 from http import HTTPStatus
+from http.client import IncompleteRead
 from typing import TYPE_CHECKING
 
 from hashpass.imagestore.store import _write_json_atomic
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _GONE = (HTTPStatus.NOT_FOUND, HTTPStatus.METHOD_NOT_ALLOWED)   # an old pool: no /attempt
-_NET_ERRORS = (urllib.error.URLError, RuntimeError, OSError, ValueError)
+_NET_ERRORS = (urllib.error.URLError, RuntimeError, OSError, ValueError, IncompleteRead)
 
 
 class AttemptUploader:

@@ -338,6 +338,7 @@ class PoolTUI(App):
         self._online = False
         self._checking = False
         self._sync_worker: threading.Thread | None = None
+        self._sync_token = ""
         self._rows_lock = threading.Lock()
         # Background downloads, `docker pull` style: tasks queue up and go ONE BY ONE; the
         # layers of the current task download in parallel, each with its own bar. The worker
@@ -527,17 +528,18 @@ class PoolTUI(App):
         from hashpass.cli import pending_attempts  # noqa: PLC0415
         if self._sync_worker is not None and self._sync_worker.is_alive():
             return
-        if not connected and not any(pending_attempts(self.env, self.url, self.user)):
+        if self._sync_token == self.token and not connected and not any(pending_attempts(self.env, self.url, self.user)):
             return
+        self._sync_token = self.token
         self._sync_worker = threading.Thread(target=self._sync_solutions, args=(self.url, self.user, self.token),
                                              daemon=True)
         self._sync_worker.start()
 
     def _sync_solutions(self, url: str, user: str, token: str) -> None:
         """Background: send sessions left offline; pull solutions solved on other devices."""
-        from hashpass.cli import load_solved, mark_solved, replay_pending  # noqa: PLC0415
+        from hashpass.cli import load_solved, mark_solved, recover_login_grades  # noqa: PLC0415
         client = RemoteRegistry(url)
-        credited = replay_pending(self.env, url, user, token)
+        credited = recover_login_grades(self.env, url, user, token, include_pending=True)
         solved = load_solved(self.env)
         marked: list[str] = []
 

@@ -1,5 +1,7 @@
 """Student TUI menu + self-check: local-solved vs server-credited status, and push auto-attach."""
 import urllib.error
+from http.client import IncompleteRead
+from pathlib import Path
 
 import pytest
 
@@ -280,3 +282,49 @@ def test_domain_change_replays_original_offline_grade(registry, tmp_path, monkey
     assert client.solution(ref, token=token)["session_id"] == original_session
     assert cli.replay_pending(env, new, "stud", token) == 0
     assert set((env.root / "outbox").rglob("*.json")) == set(untouched)
+
+
+@pytest.mark.tier2
+@pytest.mark.parametrize("disconnect", [urllib.error.URLError("disconnected"), IncompleteRead(b"")])
+def test_login_recovers_only_original_recent_grades_and_retries(registry, tmp_path, monkeypatch, disconnect):
+    monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
+    env = _env(tmp_path)
+    pool = RemoteRegistry(registry.base_url)
+    token = pool.register("stud", "pass123!", group="G")
+    cutoff_ns = 1795294800000000000  # 22 November, midnight in Moscow
+    catalog = Catalog(registry.catalog_path)
+
+    def queue(user: str, ref: str, timestamp: int) -> Path:
+        catalog.add_task(ref, "earned", hidden=False, auto=True)
+        folder = cli._outbox_dir(env, "hashpass.pro:8080", user) / "amd64" / "course-"  # noqa: SLF001
+        uploader = cli.AttemptUploader(pool, ref, [], token=token, outbox=folder)
+        uploader.close("passed", result={"digest": "earned", "history": []}, online=False)
+        path, = folder.glob(f"*-{uploader.session_id}.json")
+        return path.rename(folder / f"{timestamp}-{uploader.session_id}.json")
+
+    old = queue("stud", "older:1", cutoff_ns - 1)
+    recent = queue("stud", "recent:1", cutoff_ns)
+    other = queue("peer", "other:1", cutoff_ns)
+    cli.mark_solved(env, "local-only:1")
+    cli.save_solution(env.root, "local-only:1", {"ref": "local-only:1", "final": "passed"})
+    monkeypatch.setattr(cli.getpass, "getpass", lambda _prompt: "pass123!")
+    io = cli.Io(read=lambda prompt: "n" if "перезайти" in prompt else "stud",
+                write=lambda _s: None, clock=lambda: "")
+    with monkeypatch.context() as offline:
+        interrupted = []
+
+        def disconnected(_self, ref: str, **_kwargs: object) -> None:
+            interrupted.append(ref)
+            raise disconnect
+        offline.setattr(RemoteRegistry, "submit", disconnected)
+        assert cli.cmd_pool_login(env, io=io) == 0
+        assert interrupted == ["recent:1"]
+        assert recent.exists()
+    assert cli.cmd_pool_login(env, io=io) == 0
+    assert not recent.exists()
+    assert old.exists() and other.exists()
+    assert set(pool.progress(token=token)["stud"]) == {"recent:1"}
+    assert pool.progress(token=token)["stud"]["recent:1"]["status"] == "passed"
+    late = queue("stud", "added-after-scan:1", cutoff_ns + 1)
+    assert cli.cmd_pool_login(env, io=io) == 0
+    assert late.exists()

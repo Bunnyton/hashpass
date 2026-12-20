@@ -175,3 +175,27 @@ def test_footer_shows_solution_and_relogin_for_every_role(tmp_path, role):
             assert "Решение" in footer
             assert "Сменить аккаунт" in footer
     asyncio.run(drive())
+
+
+@pytest.mark.tier2
+def test_saved_session_recovers_legacy_submission_on_open(registry, env):
+    from hashpass.registry.catalog import Catalog  # noqa: PLC0415
+    from hashpass.registry.remote import RemoteRegistry  # noqa: PLC0415
+
+    registry.users.add("stud", "pass123!", role="student")
+    pool = RemoteRegistry(registry.base_url)
+    token = account.login(env, registry.base_url, "stud", "pass123!")
+    ref = "lab:1"
+    Catalog(registry.catalog_path).add_task(ref, "earned", hidden=False, auto=True)
+    folder = cli._outbox_dir(env, "hashpass.pro:8080", "stud") / "amd64" / "course-"  # noqa: SLF001
+    uploader = cli.AttemptUploader(pool, ref, [], token=token, outbox=folder)
+    uploader.close("passed", result={"digest": "earned", "history": []}, online=False)
+
+    async def drive() -> None:
+        app = PoolTUI(env, registry.base_url, "stud", token)
+        async with app.run_test(size=(100, 40)) as pilot:
+            await _wait(pilot, lambda: app._sync_worker is not None and not app._sync_worker.is_alive())  # noqa: SLF001
+            assert not list(folder.glob("*.json"))
+        assert pool.progress(token=token)["stud"][ref]["status"] == "passed"
+
+    asyncio.run(drive())
