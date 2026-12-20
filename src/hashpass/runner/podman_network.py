@@ -4,10 +4,12 @@ import contextlib
 import json
 import os
 import re
+import select
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -18,6 +20,22 @@ from hashpass.lab.runtime import _leader
 _MIN_HOST_PORT = 1024
 _MAX_PORT = 65535
 _MAPPING = re.compile(r"(?:[a-f0-9]{12,64}\s+)?\d+/(tcp|udp) -> 0\.0\.0\.0:(\d{1,5})")
+_POLL_MIN = 2.0      # seconds between two asks right after the student ran a command
+_POLL_MAX = 15.0     # ... and once nothing has happened for a while
+_ASK_TIMEOUT = 10.0  # an emulated guest can be busy building an image
+_READY = b"hp-ready"  # the guest loop's first line: from here on nothing eats the request
+# The guest side of the port session: it says it is ready once its login is through, then answers
+# one `podman port --all` per line read, closed by a lone «.».
+_LOOP = f'printf "{_READY.decode()}\\n"; while IFS= read -r line; do "$@"; printf ".\\n"; done'
+_PODMAN_PORTS = ("/usr/bin/podman", "--remote", "--url", "unix:///run/docker.sock", "port", "--all")
+
+# Set by the grade server after every command of the console: a port is published by a command.
+_command_ran = threading.Event()
+
+
+def command_ran() -> None:
+    """Tell the preview a command ran: it asks for ports at once, then backs off again."""
+    _command_ran.set()
 
 
 def _published_ports(output: str, grade_port: int) -> set[tuple[str, int]]:
@@ -29,15 +47,80 @@ def _published_ports(output: str, grade_port: int) -> set[tuple[str, int]]:
     return ports
 
 
-def _guest_ports(machine: str, grade_port: int) -> set[tuple[str, int]] | None:
-    try:
-        found = subprocess.run(["sudo", "machinectl", "shell", f"student@{machine}",
-                                "/usr/bin/podman", "--remote", "--url", "unix:///run/docker.sock",
-                                "port", "--all"], stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, errors="replace", check=False, timeout=10)
-    except subprocess.TimeoutExpired:  # an emulated guest can be busy building an image
-        return None
-    return _published_ports(found.stdout, grade_port) if found.returncode == 0 else None
+def _ask_argv(machine: str) -> list[str]:
+    return ["sudo", "machinectl", "shell", f"student@{machine}", "/bin/sh", "-c", _LOOP, "sh", *_PODMAN_PORTS]
+
+
+class _PortAsker:
+    """
+    Return the published ports of the running machine, asked over ONE login session.
+
+    `machinectl shell` logs in through PAM every time it is called, and that login was half of
+    what each poll cost the guest: 97 ms of its CPU every 2 s whatever the student did -- five
+    percent of a core on a fast machine, far more on a slow or emulated one (2026-12-20), all of
+    it competing with the console's own hooks. The session is opened once and `podman port`
+    answers on request. One that hangs or dies is closed and opened again on the next ask.
+    """
+
+    def __init__(self, machine: str) -> None:
+        self._argv = _ask_argv(machine)
+        self._proc: subprocess.Popen[bytes] | None = None
+
+    def _open(self) -> subprocess.Popen[bytes]:
+        self._proc = subprocess.Popen(self._argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL)
+        return self._proc
+
+    def answer(self) -> str | None:
+        """`podman port --all` as the student sees it; None when the guest did not answer in time."""
+        try:
+            if self._proc is None:
+                # A request written while the login is still running is swallowed by it: the
+                # guest loop announces itself, and only then is it asked.
+                self._read(self._open(), _READY)
+            self._proc.stdin.write(b"\n")
+            self._proc.stdin.flush()
+            return self._read(self._proc, b".")
+        except (OSError, TimeoutError):
+            self.close()
+            return None
+
+    def _read(self, proc: subprocess.Popen[bytes], last: bytes) -> str:
+        """Return what the session prints up to the line `last`."""
+        buf = bytearray()
+        deadline = time.monotonic() + _ASK_TIMEOUT
+        fd = proc.stdout.fileno()
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([fd], [], [], left)[0]:
+                msg = "the port session did not answer"
+                raise TimeoutError(msg)
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                msg = "the port session is gone"
+                raise OSError(msg)
+            buf += chunk
+            lines = buf.split(b"\n")
+            # `sudo` may relay the pipes through a pty (use_pty): its line discipline may echo
+            # the request and may end lines with CR.
+            for index, line in enumerate(lines[:-1]):
+                if line.strip() == last:
+                    return b"\n".join(lines[:index]).decode("utf-8", errors="replace")
+
+    def close(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        with contextlib.suppress(OSError):
+            proc.stdin.close()                    # EOF ends the guest loop, and the session with it
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 def _api(path: Path, command: str, **args: str | int) -> dict:
@@ -113,19 +196,37 @@ def _stop_helper(helper: subprocess.Popen, name: str) -> None:
         _stop_nspawn(helper, name)
 
 
-def _preview(console: subprocess.Popen, helper: subprocess.Popen, *, machine: str, grade_port: int,
-             api: Path | None) -> None:
+def _preview(console: subprocess.Popen, helper: subprocess.Popen, *, machine: str, grade_port: int,  # noqa: PLR0913
+             api: Path | None, activity: threading.Event | None = None) -> None:
+    """
+    Forward the machine's published ports to host loopback while the console lives.
+
+    The ports are asked for right after a command of the student's (a container with a published
+    port is started by one), then 2, 4, 8 and at most 15 s apart while nothing happens: the poll
+    itself costs the guest CPU, and every 2 s it kept a machine busy that was only being read.
+    """
     forwarded = {}
     warned = set()
-    while console.poll() is None:
-        if helper.poll() is not None:
-            msg = "Сетевой помощник slirp4netns завершился до выхода из консоли"
-            raise RuntimeError(msg)
-        if api is not None:
-            # Netavark also publishes with NAT and may create no listening socket.
-            # Withdraw unconfirmed forwards if the engine is unavailable.
-            _sync(api, forwarded, _guest_ports(machine, grade_port) or set(), warned)
-        time.sleep(2 if api is not None else 0.5)
+    woke = activity if activity is not None else _command_ran
+    asker = _PortAsker(machine)
+    interval = _POLL_MIN
+    try:
+        while console.poll() is None:
+            if helper.poll() is not None:
+                msg = "Сетевой помощник slirp4netns завершился до выхода из консоли"
+                raise RuntimeError(msg)
+            if api is not None:
+                # Netavark also publishes with NAT and may create no listening socket.
+                # Withdraw unconfirmed forwards if the engine is unavailable.
+                woke.clear()                    # a command that lands during the ask counts
+                answer = asker.answer()
+                ports = _published_ports(answer, grade_port) if answer is not None else set()
+                _sync(api, forwarded, ports, warned)
+                interval = _POLL_MIN if woke.wait(timeout=interval) else min(interval * 2, _POLL_MAX)
+            else:
+                time.sleep(0.5)
+    finally:
+        asker.close()
 
 
 def run_podman_console(argv: list[str], machine: str, base: Path, grade_port: int) -> int:

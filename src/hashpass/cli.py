@@ -1063,6 +1063,14 @@ def _grade_listeners(sockets: dict[Path, str | None] | None) -> tuple[int, list[
     return _LAB_PORT_BASE + secrets.randbelow(_LAB_PORT_SPAN), listeners
 
 
+def _note_command(request: str) -> None:
+    """Tell the port preview a command ran: a container with a published port is started by one."""
+    if request.startswith("cmd "):
+        from hashpass.runner.podman_network import command_ran  # noqa: PLC0415
+
+        command_ran()
+
+
 def _grade_server(session: object, router: _Router, clock: Callable[[], str],  # noqa: PLR0913, PLR0917
                   stop: threading.Event, readme: str | None,
                   history: list[dict[str, object]] | None = None,
@@ -1092,7 +1100,9 @@ def _grade_server(session: object, router: _Router, clock: Callable[[], str],  #
             conn.setblocking(True)  # noqa: FBT003
             if conn.family == socket.AF_INET:
                 conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # per-char, no Nagle
-            _handle_request(conn, _recv_request(conn), session=session, router=router,
+            request = _recv_request(conn)
+            _note_command(request)
+            _handle_request(conn, request, session=session, router=router,
                             readme=readme, clock=clock, history=history, node=node)
 
     def loop() -> None:

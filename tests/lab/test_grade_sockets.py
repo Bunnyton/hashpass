@@ -53,3 +53,32 @@ def test_each_machine_has_its_socket_and_its_commands_are_tagged(tmp_path, monke
     assert [(s["command"], s.get("node")) for s in seen] == [("systemctl restart nginx", "web"),
                                                              ("curl web", None)]
     assert history[0]["machine"] == "web" and "machine" not in history[1]
+
+
+@pytest.mark.tier1
+def test_every_command_tells_the_port_preview(tmp_path, monkeypatch):
+    # A published port appears when a command starts a container: the preview asks for ports
+    # right after a command instead of polling a machine every 2 s while it is only being read
+    # (2026-12-20). A bare `state` (the prompt's «[Решено]») is no command.
+    from hashpass.runner.podman_network import _command_ran  # noqa: PLC0415
+
+    def observe(_command: str, **_kw: object) -> FeedResult:
+        return FeedResult(advanced=False, stage=0, local_key=None)
+
+    session = SimpleNamespace(progress=SimpleNamespace(), observe=observe, meta=SimpleNamespace(stages=()),
+                              render=SimpleNamespace(skip=lambda: False), pause=None)
+    monkeypatch.setattr(cli, "current_stage", lambda _p: 0)
+    pc = tmp_path / "g" / "pc.sock"
+    stop = threading.Event()
+    _port, thread = cli._grade_server(session, cli._Router(lambda _s: None), lambda: "t",  # noqa: SLF001
+                                      stop, None, [], sockets={pc: None})
+    thread.start()
+    try:
+        _command_ran.clear()
+        assert _ask(pc, "state") == b"\n"
+        assert not _command_ran.is_set()
+        _ask(pc, f"cmd {base64.b64encode(b'docker run -d -p 8080:80 web').decode()}")
+        assert _command_ran.is_set()
+    finally:
+        stop.set()
+        thread.join(timeout=3)
