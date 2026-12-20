@@ -3225,8 +3225,8 @@ def replay_pending(env: Home, url: str, user: str, token: str) -> int:
 
 def _recent_solved_refs(env: Home) -> set[str]:
     """Read the incident's candidate list without changing local marks or their timestamps."""
-    # mark_solved writes UTC timestamps; 22 November in Moscow begins at 21:00 UTC.
-    cutoff = datetime.fromisoformat("2026-11-21T21:00:00+00:00")
+    # mark_solved writes UTC timestamps; 21 November in Moscow begins at 21:00 UTC.
+    cutoff = datetime.fromisoformat("2026-11-20T21:00:00+00:00")
     solved = json.loads(_solved_path(env).read_text(encoding="utf-8"))
     if not isinstance(solved, dict):
         msg = "invalid solved.json"
@@ -3263,7 +3263,7 @@ def _recovery_files(env: Home, user: str, missing: set[str]) -> tuple[set[Path],
 def recover_login_grades(env: Home, url: str, user: str, token: str, *, include_pending: bool = False) -> int:
     """Reconcile solved.json with this account's confirmed grades once on this device."""
     public = url.lower().rstrip("/") in (POOL_URL, f"{POOL_URL}:443")
-    marker = _outbox_dir(env, POOL_URL, user) / "recovered-2026-11-21"
+    marker = _outbox_dir(env, POOL_URL, user) / "recovered-from-2026-11-21"
     if not public or not user or not token or token_user(token) != user or marker.is_file():
         return replay_pending(env, url, user, token) if include_pending else 0
     try:

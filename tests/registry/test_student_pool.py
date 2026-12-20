@@ -286,13 +286,15 @@ def test_domain_change_replays_original_offline_grade(registry, tmp_path, monkey
 
 
 @pytest.mark.tier2
+@pytest.mark.parametrize("previous_scan", [False, True])
 @pytest.mark.parametrize("disconnect", [urllib.error.URLError("disconnected"), IncompleteRead(b"")])
-def test_login_recovers_only_original_recent_grades_and_retries(registry, tmp_path, monkeypatch, disconnect):
+def test_login_recovers_only_original_recent_grades_and_retries(
+        registry, tmp_path, monkeypatch, disconnect, previous_scan):
     monkeypatch.setattr(cli, "POOL_URL", registry.base_url)
     env = _env(tmp_path)
     pool = RemoteRegistry(registry.base_url)
     token = pool.register("stud", "pass123!", group="G")
-    cutoff_ns = 1795294800000000000  # 22 November, midnight in Moscow
+    cutoff_ns = 1795208400000000000  # 21 November, midnight in Moscow
     catalog = Catalog(registry.catalog_path)
 
     def queue(user: str, ref: str, timestamp: int) -> Path:
@@ -312,9 +314,9 @@ def test_login_recovers_only_original_recent_grades_and_retries(registry, tmp_pa
     saved_grade = pool.progress(token=token)["stud"]["confirmed:1"]
     duplicate = queue("stud", "confirmed:1", cutoff_ns)
     original = {
-        "older:1": {"at": "2026-11-21T20:59:59Z"},
-        "recent:1": {"at": "2026-11-21T21:00:00Z"},
-        "confirmed:1": {"at": "2026-11-22T00:00:01+03:00"},
+        "older:1": {"at": "2026-11-20T20:59:59Z"},
+        "recent:1": {"at": "2026-11-20T21:00:00Z"},
+        "confirmed:1": {"at": "2026-11-21T00:00:01+03:00"},
         "local-only:1": {"at": "2026-11-28T15:00:00Z"},
         "added-after-scan:1": {"at": "2026-11-28T15:00:00Z"},
     }
@@ -323,6 +325,10 @@ def test_login_recovers_only_original_recent_grades_and_retries(registry, tmp_pa
     monkeypatch.setattr(cli.getpass, "getpass", lambda _prompt: "pass123!")
     io = cli.Io(read=lambda prompt: "n" if "перезайти" in prompt else "stud",
                 write=lambda _s: None, clock=lambda: "")
+    if previous_scan:
+        marker = cli._outbox_dir(env, registry.base_url, "stud") / "recovered-2026-11-21"  # noqa: SLF001
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
     with monkeypatch.context() as offline:
         interrupted = []
 
