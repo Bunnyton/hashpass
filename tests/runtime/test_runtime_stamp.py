@@ -10,8 +10,8 @@ _RUNTIME = Path(__file__).resolve().parents[2] / "src" / "hashpass" / "runtime"
 
 # Bump BOTH when the runtime tree changes: the stamp (etc/hp-base-version) and this hash.
 # Without a bump, `push base` finds the tag unchanged and students never get the new runtime.
-_STAMP = "56"
-_TREE_SHA256 = "7adf87bee2f0f895e27a460defd6c376a82d81532507c4d7b741675ed95566f6"
+_STAMP = "57"
+_TREE_SHA256 = "45bb4ee33d75cb6ce77449a64fdb7d3cdc338ca5ed389c6907295102996401e8"
 
 
 def _tree_hash() -> str:

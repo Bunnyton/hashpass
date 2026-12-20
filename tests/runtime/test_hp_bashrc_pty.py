@@ -370,8 +370,22 @@ def test_hp_io_passes_a_big_reply_byte_for_byte():
 @pytest.mark.tier1
 def test_keys_typed_during_a_reply_do_not_land_inside_it():
     # The torn meme (2026-10-12): keys pressed while ~80 KB of colour art streams were echoed by
-    # the tty into the middle of escape codes -- rows shifted, garbage after. hp-io silences the
-    # echo for the reply (the keys stay queued for the next prompt).
+    # the tty into the middle of escape codes -- rows shifted, garbage after. Art is program
+    # output: the host sends it whole and it reaches hp-io in big pieces. From the first big
+    # piece the echo is silenced (the keys stay queued for the next prompt).
+    art = b"".join(b"\x1b[38;2;1;2;3m" + b"#" * 4080 for _ in range(4))   # 4 pieces, like a finale
+    port, t = _typing_host([art[i:i + 4096] for i in range(0, len(art), 4096)] + [b"END\n"], delay=0.05)
+    child = pexpect.spawn("bash", [str(_HP_IO), "hello"],
+                          env={**os.environ, "HP_PORT": str(port)}, encoding="utf-8", timeout=10)
+    child.expect("#" * 100)
+    child.send("zzz\r")                                     # impatient typing mid-picture
+    child.expect("END")
+    t.join(5)
+    assert "zzz" not in child.before
+
+
+def _typing_host(chunks: list[bytes], delay: float) -> tuple[int, threading.Thread]:
+    """Run a one-shot fake host that sends `chunks` one by one, pausing `delay` between them."""
     import socket  # noqa: PLC0415
     import time  # noqa: PLC0415
     srv = socket.socket()
@@ -382,22 +396,70 @@ def test_keys_typed_during_a_reply_do_not_land_inside_it():
         conn, _ = srv.accept()
         with conn:
             conn.recv(64)
-            for _ in range(30):
-                conn.sendall(b"[ART]")
-                time.sleep(0.03)
-            conn.sendall(b"END\n")
+            for chunk in chunks:
+                conn.sendall(chunk)
+                time.sleep(delay)
         srv.close()
 
     t = threading.Thread(target=serve, daemon=True)
     t.start()
-    child = pexpect.spawn("bash", [str(_HP_IO), "hello"],
-                          env={**os.environ, "HP_PORT": str(srv.getsockname()[1])},
-                          encoding="utf-8", timeout=10)
-    child.expect(r"\[ART\]")
-    child.send("zzz\r")                                     # impatient typing mid-reply
+    return srv.getsockname()[1], t
+
+
+@pytest.mark.tier1
+def test_keys_typed_while_a_hint_is_being_typed_show_at_once():
+    # 2026-12-20, «проблема сохранилась»: stamp 56 kept the echo on while the host THINKS, but a
+    # reply is typed by the host character by character (~55 per second: a hint is 2-3 seconds,
+    # the Docker task's intro is two minutes) and the echo stayed off until the last one. Typed
+    # text cannot be torn by an echoed key -- a token arrives whole and is written in one write
+    # -- so the echo stays on while the host types.
+    chunks = [ch.encode() for ch in "Что уже лежит на машине, покажет docker images." * 4]
+    port, t = _typing_host([*chunks, b"\nEND\n"], delay=0.03)
+    child = pexpect.spawn("bash", [str(_HP_IO), "cmd x"],
+                          env={**os.environ, "HP_PORT": str(port)}, encoding="utf-8", timeout=10)
+    child.expect("Что уже лежит")
+    child.send("zzz")                                       # the next command, typed ahead
+    assert child.expect(["zzz", "END"]) == 0                # on screen now, not when the hint is over
     child.expect("END")
+    child.expect(pexpect.EOF)
     t.join(5)
-    assert "zzz" not in child.before
+
+
+@pytest.mark.tier1
+def test_an_instant_block_of_a_few_hundred_bytes_keeps_the_echo():
+    # The task block (ЗАДАНИЕ) is sent whole but is short: one write, nothing to tear. Only a
+    # reply that arrives in big pieces (a picture, a paged file) is protected.
+    port, t = _typing_host([b"x" * 900] * 4 + [b"\nEND\n"], delay=0.05)
+    child = pexpect.spawn("bash", [str(_HP_IO), "cmd x"],
+                          env={**os.environ, "HP_PORT": str(port)}, encoding="utf-8", timeout=10)
+    child.expect("x" * 900)
+    child.send("zzz")
+    assert child.expect(["zzz", "END"]) == 0
+    child.expect("END")
+    child.expect(pexpect.EOF)
+    t.join(5)
+
+
+@pytest.mark.tier1
+def test_the_pager_names_the_text_it_took():
+    # A page break reads the keys itself, one at a time (2026-11-06): Enter turns the page, and a
+    # command typed ahead goes key by key into the pager -- nothing can hand it back to the shell.
+    # Say what was taken, or the student looks for «docker ps» at the next prompt.
+    answers: list[bytes] = []
+    port, t = _pager_host(answers)
+    child = pexpect.spawn("bash", [str(_HP_IO), "hello"],
+                          env={**os.environ, "HP_PORT": str(port)}, encoding="utf-8", timeout=10)
+    child.expect("пропустить: q")
+    child.send("docker ps\r")                               # typed ahead at the page break
+    child.expect("page-two")
+    said = child.before                                     # everything up to the second page
+    child.expect("пропустить: q")
+    child.sendline("")
+    child.expect("page-three")
+    child.expect(pexpect.EOF)
+    t.join(5)
+    assert answers == [b"x", b"x"]
+    assert "в команду не попало: docker ps" in said
 
 
 def _thinking_host(reply: bytes, think: float) -> tuple[int, threading.Thread]:

@@ -16,29 +16,46 @@ export LC_ALL=C
 skipped=0
 skip_rest() { [ "$skipped" -eq 1 ] && return; skipped=1; printf 'q' >&3 2>/dev/null; }
 trap skip_rest INT
-# The tty would echo «^C», and any key pressed while ~80 KB of colour art streams, into the middle
-# of the reply -- an echoed Enter inside an escape code tore the meme (2026-10-12). So the echo is
-# silenced -- but only from the moment the reply starts reaching the screen. While the host is
-# still thinking (policy, grading, state: seconds on a slow or emulated machine) every pressed key
-# shows at once. With the echo off from the first byte read, typing after a command looked dead
-# until the prompt returned: «символы печатаются с 5-10 нажатий» (2026-12-19). A reply that is
+# The tty would echo «^C» into the reply, and any key pressed while ~80 KB of colour art streams
+# into its middle -- an echoed Enter between two writes tore the meme (2026-10-12). Such output
+# comes in big pieces, and from its first big piece the echo is silenced. What the host TYPES --
+# a hint, an announcement, a page of theory, two minutes of intro in a Docker task -- arrives
+# token by token, one write each: there is nothing to tear, and with the echo off typing looked
+# dead until the whole reply was through («символы печатаются с 5-10 нажатий», 2026-12-19;
+# «проблема сохранилась» once only the thinking was fixed, 2026-12-20). While the host types,
+# only «^C» is kept out of the text; every other key shows the moment it lands. While the host
+# is still thinking (policy, grading, state) the tty is not touched at all. A reply that is
 # captured (`pol=$(hp-io policy)`, `state`) never reaches a terminal: no stty for it at all.
 tty_was=""
+muted=0                       # 0 = the reply is not on the screen yet; 1 = «^C» is hidden; 2 = no echo
+hide_ctrl_c() {
+    [ "$muted" -ne 0 ] && return 0                   # once per reply: stty is a process
+    [ -t 1 ] || return 0
+    tty_was=$(stty -g </dev/tty 2>/dev/null) && stty -echoctl </dev/tty 2>/dev/null
+    muted=1
+}
 silence_echo() {
-    tty_was=$(stty -g </dev/tty 2>/dev/null) && stty -echo -echoctl </dev/tty 2>/dev/null
+    [ -t 1 ] || return 0
+    [ -n "$tty_was" ] || tty_was=$(stty -g </dev/tty 2>/dev/null)
+    stty -echo -echoctl </dev/tty 2>/dev/null
+    muted=2
 }
 trap '[ -n "$tty_was" ] && stty "$tty_was" </dev/tty 2>/dev/null' EXIT
+# A typed token is a few bytes. A picture, a paged file, the rest after «q» comes in pieces of
+# kilobytes: from the first one this reply is output, not talk.
+bulk=1024
 # Block for one byte, then drain whatever has already arrived (<= 64 KiB, 5 ms) in one read: a
 # typed character still shows the moment it lands, while a big reply (a colour meme, ~80 KB) no
 # longer crawls through one loop iteration per byte (~2 s before, a blink now).
 while IFS= read -r -N1 ch <&3; do
-    [ -t 1 ] && [ -z "$tty_was" ] && silence_echo
+    if [ "$muted" -lt 2 ]; then hide_ctrl_c; fi
     buf=$ch
     if [ "$ch" != $'\x01' ]; then
         more=""
         IFS= read -r -t 0.005 -N 65536 more <&3
         buf+=$more
     fi
+    if [ "$muted" -lt 2 ] && [ "${#buf}" -ge "$bulk" ]; then silence_echo; fi
     while [[ $buf == *$'\x01'* ]]; do
         printf '%s' "${buf%%$'\x01'*}"
         if [ "$skipped" -eq 1 ]; then          # the host already has «q»: no pause, no answer
@@ -51,7 +68,7 @@ while IFS= read -r -N1 ch <&3; do
         # answer. A whole-line read kept a bare «q» waiting: the student then typed `env` + Enter,
         # the pager got «qenv» = «next page» and the command was gone (2026-11-06).
         # Ctrl+C is trapped so it answers the pager instead of killing this reply.
-        ans="" skip=0 next=0
+        ans="" skip=0 next=0 lost=""
         trap 'skip=1' INT
         # bash's `read` is not interrupted by a trapped Ctrl+C -- poll in short slices instead
         # (-n1 reads in non-canonical mode; a timed-out slice consumes nothing).
@@ -65,12 +82,23 @@ while IFS= read -r -N1 ch <&3; do
                 IFS= read -r -s -n1 -t 0.2 more < /dev/tty && key+=$more
             fi
             case "$key" in
-                ''|' ') next=1 ;;                   # Enter (the delimiter) or space
+                '') next=1 ;;                         # Enter (the delimiter)
+                ' ') if [ -n "$lost" ]; then lost+=' '; else next=1; fi ;;   # a page turn, or part of the typed text
                 q|Q|й|Й) ans=q skip=1 ;;
+                *) lost+=$key ;;                      # typed ahead while reading: not an answer
             esac
         done
         trap skip_rest INT
         printf '\r\x1b[K' > /dev/tty
+        # What was typed ahead went into the pager key by key, and nothing can hand it back to
+        # the shell: say so, or the student looks for «docker ps» at the next prompt.
+        if [ -n "$lost" ]; then
+            lost=$(printf '%s' "$lost" | tr -d '\001-\037\177')   # an arrow key leaves «[A»
+        fi
+        letters=${lost// /}
+        if [ "${#letters}" -ge 2 ]; then
+            printf '\x1b[2m  — набрано во время чтения, в команду не попало: %s —\x1b[0m\n' "$lost" > /dev/tty
+        fi
         if [ "$skip" -eq 1 ]; then skip_rest; else printf 'x' >&3; fi
         buf=${buf#*$'\x01'}
     done
