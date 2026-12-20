@@ -1,4 +1,5 @@
 """Student TUI menu + self-check: local-solved vs server-credited status, and push auto-attach."""
+import json
 import urllib.error
 from http.client import IncompleteRead
 from pathlib import Path
@@ -305,7 +306,19 @@ def test_login_recovers_only_original_recent_grades_and_retries(registry, tmp_pa
     old = queue("stud", "older:1", cutoff_ns - 1)
     recent = queue("stud", "recent:1", cutoff_ns)
     other = queue("peer", "other:1", cutoff_ns)
-    cli.mark_solved(env, "local-only:1")
+    unlisted = queue("stud", "unlisted:1", cutoff_ns)
+    accepted = queue("stud", "confirmed:1", cutoff_ns)
+    assert cli.send_pending(pool, accepted, token)["status"] == "passed"
+    saved_grade = pool.progress(token=token)["stud"]["confirmed:1"]
+    duplicate = queue("stud", "confirmed:1", cutoff_ns)
+    original = {
+        "older:1": {"at": "2026-11-21T20:59:59Z"},
+        "recent:1": {"at": "2026-11-21T21:00:00Z"},
+        "confirmed:1": {"at": "2026-11-22T00:00:01+03:00"},
+        "local-only:1": {"at": "2026-11-28T15:00:00Z"},
+        "added-after-scan:1": {"at": "2026-11-28T15:00:00Z"},
+    }
+    (env.root / "solved.json").write_text(json.dumps(original))
     cli.save_solution(env.root, "local-only:1", {"ref": "local-only:1", "final": "passed"})
     monkeypatch.setattr(cli.getpass, "getpass", lambda _prompt: "pass123!")
     io = cli.Io(read=lambda prompt: "n" if "перезайти" in prompt else "stud",
@@ -322,8 +335,11 @@ def test_login_recovers_only_original_recent_grades_and_retries(registry, tmp_pa
         assert recent.exists()
     assert cli.cmd_pool_login(env, io=io) == 0
     assert not recent.exists()
-    assert old.exists() and other.exists()
-    assert set(pool.progress(token=token)["stud"]) == {"recent:1"}
+    assert old.exists() and other.exists() and unlisted.exists()
+    assert cli.load_solved(env) == original
+    assert duplicate.exists()
+    assert pool.progress(token=token)["stud"]["confirmed:1"] == saved_grade
+    assert set(pool.progress(token=token)["stud"]) == {"recent:1", "confirmed:1"}
     assert pool.progress(token=token)["stud"]["recent:1"]["status"] == "passed"
     late = queue("stud", "added-after-scan:1", cutoff_ns + 1)
     assert cli.cmd_pool_login(env, io=io) == 0

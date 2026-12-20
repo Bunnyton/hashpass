@@ -188,6 +188,7 @@ def test_saved_session_recovers_legacy_submission_on_open(registry, env):
     ref = "lab:1"
     Catalog(registry.catalog_path).add_task(ref, "earned", hidden=False, auto=True)
     folder = cli._outbox_dir(env, "hashpass.pro:8080", "stud") / "amd64" / "course-"  # noqa: SLF001
+    cli.mark_solved(env, ref)
     uploader = cli.AttemptUploader(pool, ref, [], token=token, outbox=folder)
     uploader.close("passed", result={"digest": "earned", "history": []}, online=False)
 

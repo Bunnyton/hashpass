@@ -3223,26 +3223,62 @@ def replay_pending(env: Home, url: str, user: str, token: str) -> int:
     return _replay_files(url, token, pending_attempts(env, url, user))
 
 
-def recover_login_grades(env: Home, url: str, user: str, token: str, *, include_pending: bool = False) -> int:
-    """Once per account on this device, retry original submissions from all public pool addresses."""
-    public = url.lower().rstrip("/") in (POOL_URL, f"{POOL_URL}:443")
-    if not public or not user or not token or token_user(token) != user:
-        return replay_pending(env, url, user, token) if include_pending else 0
-    marker = _outbox_dir(env, POOL_URL, user) / "recovered-2026-11-21"
-    if marker.is_file():
-        return replay_pending(env, url, user, token) if include_pending else 0
+def _recent_solved_refs(env: Home) -> set[str]:
+    """Read the incident's candidate list without changing local marks or their timestamps."""
+    # mark_solved writes UTC timestamps; 22 November in Moscow begins at 21:00 UTC.
+    cutoff = datetime.fromisoformat("2026-11-21T21:00:00+00:00")
+    solved = json.loads(_solved_path(env).read_text(encoding="utf-8"))
+    if not isinstance(solved, dict):
+        msg = "invalid solved.json"
+        raise TypeError(msg)
+    refs = set()
+    for ref, record in solved.items():
+        if isinstance(record, dict) and isinstance(at := record.get("at"), str):
+            with contextlib.suppress(ValueError):
+                when = datetime.fromisoformat(at)
+                if when.tzinfo is not None and when >= cutoff:
+                    refs.add(ref)
+    return refs
 
-    # AttemptUploader names durable records with time.time_ns() when grading finishes.
-    cutoff_ns = 1_795_294_800_000_000_000  # 2026-11-22 00:00 in Moscow
-    recent = set()
+
+def _recovery_files(env: Home, user: str, missing: set[str]) -> tuple[set[Path], bool]:
+    """Find original submissions for the missing refs, under this account's known pool addresses."""
+    paths = set()
+    complete = True
     for origin in (POOL_URL, *LEGACY_POOL_HOSTS):
         for path in _outbox_dir(env, origin, user).glob("*/course-*/*.json"):
-            timestamp = path.name.partition("-")[0]
-            if timestamp.isascii() and timestamp.isdigit() and int(timestamp) >= cutoff_ns:
-                recent.add(path)
+            try:
+                item = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue  # another session delivered it
+            except (OSError, ValueError):
+                complete = False
+                continue
+            if (isinstance(item, dict) and isinstance(ref := item.get("ref"), str)
+                    and ref in missing and isinstance(item.get("result"), dict)):
+                paths.add(path)
+    return paths, complete
+
+
+def recover_login_grades(env: Home, url: str, user: str, token: str, *, include_pending: bool = False) -> int:
+    """Reconcile solved.json with this account's confirmed grades once on this device."""
+    public = url.lower().rstrip("/") in (POOL_URL, f"{POOL_URL}:443")
+    marker = _outbox_dir(env, POOL_URL, user) / "recovered-2026-11-21"
+    if not public or not user or not token or token_user(token) != user or marker.is_file():
+        return replay_pending(env, url, user, token) if include_pending else 0
+    try:
+        missing = _recent_solved_refs(env)
+        if missing:
+            progress = RemoteRegistry(url).progress(token=token).get(user, {})
+            missing.difference_update(ref for ref, grade in progress.items() if grade.get("status") == "passed")
+    except (OSError, ValueError, TypeError, RuntimeError, IncompleteRead):
+        # A missing/unreadable file or unavailable pool must not finish the recovery.
+        return replay_pending(env, url, user, token) if include_pending else 0
+
+    recent, complete = _recovery_files(env, user, missing) if missing else (set(), True)
     paths = recent.union(pending_attempts(env, url, user)) if include_pending else recent
     sent = _replay_files(url, token, paths)
-    if not any(path.exists() for path in recent):
+    if complete and not any(path.exists() for path in recent):
         with contextlib.suppress(OSError):   # read-only home: login still works
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.touch()
