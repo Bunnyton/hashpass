@@ -7,6 +7,7 @@ from hashpass.recipe.model import (
     ExecAction,
     IdleCond,
     OutputCond,
+    PublishedPort,
     ReadAction,
     Recipe,
     RunStep,
@@ -468,3 +469,33 @@ def test_an_output_hint_spells_a_line_break_as_backslash_n():
     hints = parse_recipe(text).stages[0].hints
     assert hints[0].condition == OutputCond("\n1b2c3\n")
     assert hints[1].condition == OutputCond("a\\b")        # \\ stays one backslash
+
+
+@pytest.mark.tier1
+def test_ports_declare_what_the_machine_shows_the_computer():
+    # 2026-12-21: «просто в Taskfile добавь директиву проброса портов … как в docker». A declared
+    # port of the machine is opened on the student's computer (127.0.0.1) for the whole console:
+    # under the same number, as `host:guest` under another one (the only way for the machine's
+    # port below 1024), `/udp` for UDP.
+    text = ('image t:1\nports 3000 1053:53/udp 8080:80\n'
+            'stage\n  say "x"\n  solve echo hi\n'
+            'ports 3000, 5432\n')                 # lines add up; a repeat is not a second port
+    r = parse_recipe(text)
+    assert r.ports == (PublishedPort(host=3000, guest=3000), PublishedPort(host=1053, guest=53, proto="udp"),
+                       PublishedPort(host=8080, guest=80), PublishedPort(host=5432, guest=5432))
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize(("line", "complaint"), [
+    ("ports", "ports wants"),
+    ("ports abc", "ports wants"),
+    ("ports 0", "1-65535"),
+    ("ports 70000", "1-65535"),
+    ("ports 3000/sctp", "ports wants"),
+    ("ports 80", "1024"),            # lower ports need root on the student's computer
+    ("ports 80:8080", "1024"),
+    ("ports 3000 3000:80", "twice"),  # one port of the computer cannot serve two of the machine
+])
+def test_a_bad_ports_line_is_refused(line, complaint):
+    with pytest.raises(ValueError, match=complaint):
+        parse_recipe(f'image t:1\n{line}\nstage\n  say "x"\n  solve echo hi\n')

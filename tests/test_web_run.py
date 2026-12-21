@@ -22,7 +22,7 @@ def _launch(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def test_web_run_starts_fixed_task_in_local_writable_terminal(tmp_path):
     ttyd = tmp_path / "ttyd"
     ttyd.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
-                    "assert os.environ.get('HASHPASS_NO_PORT_PREVIEW') == '1'\nprint(json.dumps(sys.argv[1:]))\n")
+                    "assert os.environ.get('HASHPASS_NO_PORTS') == '1'\nprint(json.dumps(sys.argv[1:]))\n")
     ttyd.chmod(0o755)
     result = _launch(tmp_path, "3", "--port", "8765")
     assert result.returncode == 0, result.stderr

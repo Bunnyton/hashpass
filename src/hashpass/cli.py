@@ -66,6 +66,7 @@ from hashpass.progress import current_stage
 from hashpass.recipe.model import (
     Action,
     CopyStep,
+    PublishedPort,
     ReadAction,
     Recipe,
     ShowFileAction,
@@ -1063,14 +1064,6 @@ def _grade_listeners(sockets: dict[Path, str | None] | None) -> tuple[int, list[
     return _LAB_PORT_BASE + secrets.randbelow(_LAB_PORT_SPAN), listeners
 
 
-def _note_command(request: str) -> None:
-    """Tell the port preview a command ran: a container with a published port is started by one."""
-    if request.startswith("cmd "):
-        from hashpass.runner.podman_network import command_ran  # noqa: PLC0415
-
-        command_ran()
-
-
 def _grade_server(session: object, router: _Router, clock: Callable[[], str],  # noqa: PLR0913, PLR0917
                   stop: threading.Event, readme: str | None,
                   history: list[dict[str, object]] | None = None,
@@ -1101,7 +1094,6 @@ def _grade_server(session: object, router: _Router, clock: Callable[[], str],  #
             if conn.family == socket.AF_INET:
                 conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # per-char, no Nagle
             request = _recv_request(conn)
-            _note_command(request)
             _handle_request(conn, request, session=session, router=router,
                             readme=readme, clock=clock, history=history, node=node)
 
@@ -1294,7 +1286,8 @@ def _sound_args(environ: Mapping[str, str]) -> list[str]:
 
 def _interactive_console(runner: object, *, user: str | None = None, sudo: bool = True,  # noqa: PLR0913
                          grade_port: int | None = None, extra_args: list[str] | None = None,
-                         network_base: Path | None = None) -> None:
+                         network_base: Path | None = None,
+                         ports: tuple[PublishedPort, ...] = ()) -> None:
     """
     Boot the student's machine in the FOREGROUND, on the real terminal; return once it powers off.
 
@@ -1305,7 +1298,8 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
     console in (as HP_USER) to fish; typing `exit` powers the container off, so this returns and
     grading proceeds. `user` is the console login user (a task's `settings user`, default
     student); `grade_port` is the host loopback port the per-command grade hook connects to.
-    A lab console adds `extra_args` (its network namespace, hostname).
+    A lab console adds `extra_args` (its network namespace, hostname). `ports` are the ports the
+    task declared, opened on this computer while the console lives.
     """
     machine = machines.machine_name()
     term, term_args = _console_term(Path(runner.rootfs), os.environ)
@@ -1333,7 +1327,7 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
     try:
         from hashpass.runner.podman_network import launch_console  # noqa: PLC0415
 
-        launch_console(argv, machine, network_base, grade_port)
+        launch_console(argv, machine, network_base, ports)
     finally:
         # SAFETY: nspawn leaves the terminal in raw mode and an interrupted/failed boot would
         # otherwise leave the shell "hung"; always restore it. And terminate the machine -- a
@@ -1453,9 +1447,12 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
         # container's own boot output would scroll it away.
         router.to(_sink_noop)
         grader.start()
+        # The task's `ports` are opened on this computer for as long as the console lives -- not
+        # in a web one (its browser is on another computer) and not with `run --unstricked`.
+        ports = () if os.environ.get("HASHPASS_NO_PORTS") == "1" else session.meta.ports
         _interactive_console(session.student, user=session.meta.settings.user,
                              sudo=session.meta.settings.sudo, grade_port=port, extra_args=extra,
-                             network_base=network_base)
+                             network_base=network_base, ports=ports)
         stop.set()
         grader.join(timeout=_GRADER_JOIN)
         router.to(io.write)                # final sweep on host stdout (any stage / voice bye at exit)

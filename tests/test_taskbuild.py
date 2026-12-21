@@ -7,6 +7,7 @@ from hashpass.canon.capture import FileState
 from hashpass.imagestore.store import ImageStore
 from hashpass.recipe.model import (
     ExecAction,
+    PublishedPort,
     Recipe,
     SayAction,
     Settings,
@@ -75,6 +76,7 @@ _RECIPE = (
     'settings\n  type-mode dramatic\n  type-speed 30\n'
     'voice\n  hello say "hi"\n  bye exec bye.sh\n'
     'react on command exec watch.sh\n'
+    'ports 3000 1053:53/udp\n'
     'stage\n  say "one"\n'
     '  solve echo hi\n  observe o\n'
     '  on enter exec seed.sh\n'
@@ -95,6 +97,7 @@ def test_build_meta_carries_actions_hints_voice_settings_react():
     assert meta.voice == Voice(hello=(SayAction("hi"),), bye=(ExecAction("bye.sh"),))
     assert meta.settings == Settings(type_mode="dramatic", type_speed=30)
     assert meta.react == (ExecAction("watch.sh"),)
+    assert meta.ports == (PublishedPort(host=3000, guest=3000), PublishedPort(host=1053, guest=53, proto="udp"))
     # and the whole thing survives the JSON round-trip
     assert meta_from_dict(meta_to_dict(meta)) == meta
 

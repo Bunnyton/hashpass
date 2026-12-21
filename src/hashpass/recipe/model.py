@@ -179,6 +179,19 @@ class StageSpec:
 
 
 @dataclass(frozen=True)
+class PublishedPort:
+    """
+    A `ports` entry: port `guest` of the machine, open on the student's computer as 127.0.0.1:`host`.
+
+    Like a container port published by docker, it lives exactly as long as the console.
+    """
+
+    host: int
+    guest: int
+    proto: str = "tcp"    # "tcp" | "udp"
+
+
+@dataclass(frozen=True)
 class Recipe:
     """A parsed image/task recipe: self-name/version, parents, build steps, optional task logic."""
 
@@ -194,6 +207,7 @@ class Recipe:
     react: tuple[Action, ...] = ()
     intro: tuple[Action, ...] = ()     # top-level actions before the first stage (session opener)
     outro: tuple[Action, ...] = ()     # top-level actions after the last stage (on all-passed)
+    ports: tuple[PublishedPort, ...] = ()  # `ports`: what the machine may show the student's computer
 
 
 def image_ref(r: Recipe) -> str:

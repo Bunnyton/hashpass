@@ -14,6 +14,7 @@ from hashpass.recipe.model import (
     HintRule,
     IdleCond,
     OutputCond,
+    PublishedPort,
     ReadAction,
     Recipe,
     RunStep,
@@ -32,6 +33,8 @@ _QUOTE_MIN = 2
 _ACTION_VERBS = ("exec", "say", "show", "read", "apply")
 _TYPE_MODES = ("instant", "normal", "dramatic")
 _MAX_PERCENT = 100
+_MAX_PORT = 65535
+_MIN_HOST_PORT = 1024   # lower ports of the student's computer cannot be opened without root there
 
 
 @dataclass
@@ -53,6 +56,7 @@ class _Acc:
     pending: list[Action] = field(default_factory=list)   # top-level actions seen after a stage
     settings: Settings | None = None
     blocks: list[BlockRule] = field(default_factory=list)  # `block` for the whole task: every stage
+    ports: list[PublishedPort] = field(default_factory=list)   # `ports`: what the machine shows the computer
 
 
 @dataclass
@@ -366,6 +370,46 @@ def _do_block(value: str, acc: _Acc) -> None:
     acc.blocks.append(_parse_block(value))
 
 
+_PORT = re.compile(r"^(?:(\d+):)?(\d+)(?:/(tcp|udp))?$")
+
+
+def _parse_ports(value: str) -> list[PublishedPort]:
+    """Parse a `ports [host:]guest[/tcp|udp] …` line (commas may separate the entries)."""
+    if not value.strip():
+        msg = "ports wants at least one port: [host:]guest[/tcp|udp]"
+        raise ValueError(msg)
+    ports = []
+    for item in value.replace(",", " ").split():
+        found = _PORT.match(item)
+        if found is None:
+            msg = f"ports wants [host:]guest[/tcp|udp], got {item!r}"
+            raise ValueError(msg)
+        host, guest, proto = found.groups()
+        host, guest = int(host or guest), int(guest)
+        if not 1 <= guest <= _MAX_PORT:
+            msg = f"ports: the machine's port must be 1-{_MAX_PORT}, got {guest}"
+            raise ValueError(msg)
+        if not _MIN_HOST_PORT <= host <= _MAX_PORT:
+            msg = (f"ports: port {host} of the student's computer cannot be opened without root there; "
+                   f"the machine's port {guest} needs a port from {_MIN_HOST_PORT} there, "
+                   f"like {_MIN_HOST_PORT + guest}:{guest}")
+            raise ValueError(msg)
+        ports.append(PublishedPort(host=host, guest=guest, proto=proto or "tcp"))
+    return ports
+
+
+def _do_ports(value: str, acc: _Acc) -> None:
+    taken = {(port.proto, port.host) for port in acc.ports}
+    for port in _parse_ports(value):
+        if port in acc.ports:
+            continue                                   # the same entry on another line
+        if (port.proto, port.host) in taken:
+            msg = f"ports: {port.host}/{port.proto} is opened twice on the student's computer"
+            raise ValueError(msg)
+        taken.add((port.proto, port.host))
+        acc.ports.append(port)
+
+
 _TOP_HANDLERS = {
     "image": _do_image,
     "say": _do_say,
@@ -379,6 +423,7 @@ _TOP_HANDLERS = {
     "readme": _do_readme,
     "react": _do_react,
     "block": _do_block,
+    "ports": _do_ports,
 }
 
 
@@ -683,7 +728,8 @@ def parse_recipe(text: str) -> Recipe:
     Top-level (column 0): `image <name>:<ver>` (required, once), `from`, `copy`, `run`,
     `user <name>` (owner of the following `copy` files; root before it),
     `hidden <src>`, `readme <file>`, `react on command <action>`, the `settings`/`voice`
-    blocks, and `stage` blocks. A stage body holds an optional `say "…"` (its text, the goal line) and
+    blocks, `ports` (what the machine may show the student's computer) and `stage` blocks.
+    A stage body holds an optional `say "…"` (its text, the goal line) and
     `solve`/`observe`/`exclude`/`neutral`/`check`/`on enter|pass`/`hint <cond> <action>`.
     `#` comments are dropped like in sh (whole lines, and `#` starting a word outside quotes).
     Unknown directives raise ValueError.
@@ -733,7 +779,7 @@ def parse_recipe(text: str) -> Recipe:
     return Recipe(acc.name or "", acc.version, tuple(acc.parents), tuple(acc.steps),
                   stages, acc.hidden, acc.readme,
                   voice=voice, settings=acc.settings or Settings(), react=tuple(acc.react),
-                  intro=tuple(acc.intro), outro=tuple(acc.pending))
+                  intro=tuple(acc.intro), outro=tuple(acc.pending), ports=tuple(acc.ports))
 
 
 def load_recipe(path: Path) -> Recipe:

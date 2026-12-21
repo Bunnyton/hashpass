@@ -50,6 +50,8 @@ def build_parser() -> argparse.ArgumentParser:
                                        "другой образ — без зачёта")
     p_run.add_argument("task", help="номер в курсе (напр. 1) или ref (имя:тег)")
     p_run.add_argument("registry", nargs="?", help=argparse.SUPPRESS)
+    p_run.add_argument("--unstricked", action="store_true", dest="unstricked",
+                       help="запустить без проброса портов задания на этот компьютер")
     p_web = sub.add_parser("web-run", help="открыть одно задание курса в браузере через ttyd")
     p_web.add_argument("task", metavar="номер", help="номер задания в текущем курсе")
     p_web.add_argument("--port", type=int, default=7681, help="порт на 127.0.0.1 (по умолчанию 7681)")
@@ -81,7 +83,8 @@ def _web_run(task: str, port: int) -> NoReturn:
     argv = ["ttyd", "-i", "127.0.0.1", "-p", str(port), "-W", "-O", "-m", "1", "-s", "SIGINT",
             "--", sys.executable, "-m", "hashpass", "--no-update", "run", task]
     try:
-        os.execvpe("ttyd", argv, {**os.environ, "HASHPASS_NO_PORT_PREVIEW": "1"})  # noqa: S606 — fixed executable, no shell
+        # A web console has its browser on another computer: the task's ports stay inside.
+        os.execvpe("ttyd", argv, {**os.environ, "HASHPASS_NO_PORTS": "1"})  # noqa: S606 — fixed executable, no shell
     except FileNotFoundError as exc:
         msg = "Установите ttyd на сервере и добавьте его в PATH"
         raise RuntimeError(msg) from exc
@@ -100,6 +103,8 @@ def _dispatch(env: cli.Home, args: argparse.Namespace) -> int:   # noqa: PLR0911
     if command in _NEEDS_SUDO:   # ask for the password HERE, in the plain terminal, not under the TUI
         say = lambda s: (sys.stdout.write(s), sys.stdout.flush())  # noqa: E731
         ensure_sudo(say)
+    if getattr(args, "unstricked", False):
+        os.environ["HASHPASS_NO_PORTS"] = "1"   # `run --unstricked`: the same switch as a web console's
     if command is None:
         return cli.cmd_pool_home(env)
     authored = dispatch_author(env, args)

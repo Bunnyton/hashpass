@@ -285,7 +285,7 @@ def _build_meta(ref: str, recipe: Recipe, acceptance: list[str]) -> TaskMeta:
     )
     return TaskMeta(image_ref=ref, stages=stages, readme=_read_readme(recipe.readme),
                     voice=recipe.voice, settings=recipe.settings, react=recipe.react,
-                    intro=recipe.intro, outro=recipe.outro)
+                    intro=recipe.intro, outro=recipe.outro, ports=recipe.ports)
 
 
 def _read_readme(path: str | None) -> str | None:

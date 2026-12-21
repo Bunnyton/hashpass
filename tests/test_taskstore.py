@@ -9,6 +9,7 @@ from hashpass.recipe.model import (
     HintRule,
     IdleCond,
     OutputCond,
+    PublishedPort,
     SayAction,
     Settings,
     ShowFileAction,
@@ -52,6 +53,7 @@ def _meta() -> TaskMeta:
         voice=Voice(hello=(SayAction("yo"), ExecAction("greet.sh")), bye=(SayAction("gg"),)),
         settings=Settings(type_mode="dramatic", type_speed=60, pager=True, similarity=80),
         react=(ExecAction("watch.sh"),),
+        ports=(PublishedPort(host=3000, guest=3000), PublishedPort(host=1053, guest=53, proto="udp")),
     )
 
 
@@ -74,6 +76,7 @@ def test_backcompat_missing_new_keys_default():
     assert m.voice == Voice()
     assert m.settings == Settings()
     assert m.react == ()
+    assert m.ports == ()
 
 
 @pytest.mark.tier1

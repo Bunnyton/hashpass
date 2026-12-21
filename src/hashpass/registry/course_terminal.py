@@ -189,8 +189,9 @@ def _run(data: dict) -> tuple[int, str]:
     from hashpass.imagestore.store import ImageStore  # noqa: PLC0415
     from hashpass.registry.remote import RemoteRegistry, trust_terminal_listener, use_course  # noqa: PLC0415
 
-    # No desktop resources from the pool service should be mounted in a guest.
-    os.environ["HASHPASS_NO_PORT_PREVIEW"] = "1"
+    # No desktop resources from the pool service should be mounted in a guest; its browser is on
+    # another computer, so the task's `ports` stay inside the machine too.
+    os.environ["HASHPASS_NO_PORTS"] = "1"
     for key in ("PULSE_SERVER", "XDG_RUNTIME_DIR"):
         os.environ.pop(key, None)
     env = cli.build_env({"HASHPASS_HOME": data["home"]})

@@ -1,4 +1,5 @@
 """Tier1: student CLI dispatch routing (each sub-command reaches the right cli function)."""
+import os
 from typing import Never
 
 import pytest
@@ -26,9 +27,28 @@ def test_no_subcommand_calls_pool_home(monkeypatch):
 def test_run_calls_pool_run(monkeypatch):
     seen = {}
     monkeypatch.setattr(student_cli.cli, "cmd_pool_run",
-                        lambda _env, arg, *_a: seen.update(arg=arg) or 0)
+                        lambda _env, arg, *_a, **_kw: seen.update(arg=arg) or 0)
     assert student_cli.main(["run", "3"]) == 0
     assert seen["arg"] == "3"
+
+
+@pytest.mark.tier1
+@pytest.mark.usefixtures("fake_env")
+def test_unstricked_runs_the_task_without_its_ports_opened(monkeypatch):
+    # 2026-12-21: `run <task> --unstricked` -- without the task's `ports` opened on this computer.
+    # The same switch as a web console's: the run itself sees one condition, not two.
+    monkeypatch.delenv("HASHPASS_NO_PORTS", raising=False)
+    seen = {}
+
+    def pool_run(_env: object, _arg: str, *_a: object, **_kw: object) -> int:
+        seen["unstricked"] = os.environ.get("HASHPASS_NO_PORTS")
+        return 0
+
+    monkeypatch.setattr(student_cli.cli, "cmd_pool_run", pool_run)
+    assert student_cli.main(["run", "3"]) == 0
+    assert seen["unstricked"] is None
+    assert student_cli.main(["run", "3", "--unstricked"]) == 0
+    assert seen["unstricked"] == "1"
 
 
 @pytest.mark.tier1

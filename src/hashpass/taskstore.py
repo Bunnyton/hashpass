@@ -14,6 +14,7 @@ from hashpass.recipe.model import (
     HintRule,
     IdleCond,
     OutputCond,
+    PublishedPort,
     ReadAction,
     SayAction,
     Settings,
@@ -56,6 +57,7 @@ class TaskMeta:
     react: tuple[Action, ...] = ()
     intro: tuple[Action, ...] = ()
     outro: tuple[Action, ...] = ()
+    ports: tuple[PublishedPort, ...] = ()   # `ports`: opened on the student's computer while the console lives
 
 
 @dataclass(frozen=True)
@@ -223,6 +225,7 @@ def meta_to_dict(meta: TaskMeta) -> dict:
         "react": [_action_to_dict(a) for a in meta.react],
         "intro": [_action_to_dict(a) for a in meta.intro],
         "outro": [_action_to_dict(a) for a in meta.outro],
+        "ports": [{"proto": p.proto, "host": p.host, "guest": p.guest} for p in meta.ports],
     }
 
 
@@ -237,6 +240,7 @@ def meta_from_dict(data: dict) -> TaskMeta:
         react=tuple(_action_from_dict(a) for a in data.get("react", [])),
         intro=tuple(_action_from_dict(a) for a in data.get("intro", [])),
         outro=tuple(_action_from_dict(a) for a in data.get("outro", [])),
+        ports=tuple(PublishedPort(proto=p["proto"], host=p["host"], guest=p["guest"]) for p in data.get("ports", [])),
     )
 
 
