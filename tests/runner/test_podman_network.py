@@ -1,12 +1,14 @@
 import subprocess
 import threading
 import time
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
 import hashpass.runner.podman_network as network
 from hashpass.runner.podman_network import (
+    _FOLLOW_UPS,
+    _IDLE_WATCH,
     _LOOP,
     _ask_argv,
     _PortAsker,
@@ -177,22 +179,44 @@ def test_a_busy_guest_is_not_asked_twice(monkeypatch):
 
 
 @pytest.mark.tier1
-def test_preview_asks_at_once_after_a_command_and_backs_off_when_idle(monkeypatch):
-    # The poll ran every 2 s whatever happened. A port is published by a command the student
-    # runs (`docker run -p`, `compose up`), and the grade server sees every command: ask right
-    # after one, then 2, 4, 8 and at most 15 s apart while nothing happens.
+def test_preview_asks_right_after_a_command_and_stays_quiet_until_the_next_one(monkeypatch):
+    # 2026-12-21, «неделю назад всё функционировало, до коммитов с podman»: before the Podman
+    # consoles nothing ran in a machine whose student was only reading. A port is published by a
+    # command the student runs (`docker run -p`, `compose up`) and the grade server sees every
+    # command: ask right after one, then 2, 4 and 8 s later while things settle -- and then not at
+    # all until the next command. (Until 20.12 it asked every 2 s whatever happened, then every
+    # 15 s for as long as the console lived: each ask is a Podman process inside the machine.)
     console = Mock()
-    console.poll.side_effect = [None] * 7 + [0]
+    console.poll.side_effect = [None] * 6 + [0]
     helper = Mock()
     helper.poll.return_value = None
     sync = Mock()
     monkeypatch.setattr(network, "_sync", sync)
     monkeypatch.setattr(_PortAsker, "answer", lambda _self: "")
     asked = threading.Event()
-    asked.wait = Mock(side_effect=[True, False, False, False, False, True, False])
+    asked.wait = Mock(side_effect=[True, False, False, False, True, False, False])
     _preview(console, helper, machine="hp-test", grade_port=41234, api=Mock(), activity=asked)
-    assert [call.kwargs["timeout"] for call in asked.wait.call_args_list] == [2.0, 2.0, 4.0, 8.0, 15.0, 15.0, 2.0]
-    assert sync.call_count == len(asked.wait.call_args_list)          # every wait follows one ask
+    idle = _IDLE_WATCH
+    assert [call.kwargs["timeout"] for call in asked.wait.call_args_list] == [2.0, 2.0, 4.0, 8.0, idle, 2.0, 4.0]
+    assert sync.call_count == 6  # noqa: PLR2004                           # four asks, idle, then two more
+
+
+@pytest.mark.tier1
+def test_an_idle_machine_is_not_asked_at_all(monkeypatch):
+    # Once the follow-ups after a command are through (14 s later), the console is only watched
+    # for having exited: no Podman process is started in a machine nobody types into.
+    console = Mock()
+    console.poll.side_effect = [None] * 8 + [0]
+    helper = Mock()
+    helper.poll.return_value = None
+    sync = Mock()
+    monkeypatch.setattr(network, "_sync", sync)
+    monkeypatch.setattr(_PortAsker, "answer", lambda _self: "")
+    asked = threading.Event()
+    asked.wait = Mock(side_effect=[False] * 8)
+    _preview(console, helper, machine="hp-test", grade_port=41234, api=Mock(), activity=asked)
+    assert sync.call_count == len(_FOLLOW_UPS)                      # at once, +2 s, +6 s -- then silence
+    assert asked.wait.call_args_list[3:] == [call(timeout=_IDLE_WATCH)] * 5
 
 
 @pytest.mark.tier1

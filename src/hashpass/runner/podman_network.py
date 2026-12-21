@@ -20,8 +20,8 @@ from hashpass.lab.runtime import _leader
 _MIN_HOST_PORT = 1024
 _MAX_PORT = 65535
 _MAPPING = re.compile(r"(?:[a-f0-9]{12,64}\s+)?\d+/(tcp|udp) -> 0\.0\.0\.0:(\d{1,5})")
-_POLL_MIN = 2.0      # seconds between two asks right after the student ran a command
-_POLL_MAX = 15.0     # ... and once nothing has happened for a while
+_FOLLOW_UPS = (2.0, 4.0, 8.0)  # asked again this long after the previous ask while things settle
+_IDLE_WATCH = 5.0    # an idle machine is only checked for having gone, this often
 _ASK_TIMEOUT = 10.0  # an emulated guest can be busy building an image
 _SESSION_RETRY = 300.0  # a session that did not come up is tried again after this, not on every ask
 _READY = b"hp-ready"  # the guest loop's first line: from here on nothing eats the request
@@ -231,31 +231,37 @@ def _preview(console: subprocess.Popen, helper: subprocess.Popen, *, machine: st
     Forward the machine's published ports to host loopback while the console lives.
 
     The ports are asked for right after a command of the student's (a container with a published
-    port is started by one), then 2, 4, 8 and at most 15 s apart while nothing happens: the poll
-    itself costs the guest CPU, and every 2 s it kept a machine busy that was only being read.
+    port is started by one) and then 2, 4 and 8 s later while things settle. After that the
+    machine is left alone until the next command: every ask is a Podman process inside it, and
+    before the Podman consoles nothing at all ran in a machine that was only being read
+    (2026-12-21: «неделю назад всё функционировало, до коммитов с podman»).
     """
     forwarded = {}
     warned = set()
     woke = activity if activity is not None else _command_ran
     asker = _PortAsker(machine)
-    interval = _POLL_MIN
+    follow = _FOLLOW_UPS          # the waits still to be made before the machine is left alone
     try:
         while console.poll() is None:
             if helper.poll() is not None:
                 msg = "Сетевой помощник slirp4netns завершился до выхода из консоли"
                 raise RuntimeError(msg)
-            if api is not None:
-                # Netavark also publishes with NAT and may create no listening socket.
-                # Withdraw unconfirmed forwards if the engine is unavailable.
-                woke.clear()                    # a command that lands during the ask counts
-                answer = asker.answer()
-                if answer is None and not asker.ready:
-                    answer = _fresh_ask(machine)   # this machine cannot keep a login open
-                ports = _published_ports(answer, grade_port) if answer is not None else set()
-                _sync(api, forwarded, ports, warned)
-                interval = _POLL_MIN if woke.wait(timeout=interval) else min(interval * 2, _POLL_MAX)
-            else:
+            if api is None:
                 time.sleep(0.5)
+                continue
+            if not follow:                       # idle: nothing is asked until a command
+                if not woke.wait(timeout=_IDLE_WATCH):
+                    continue
+                follow = _FOLLOW_UPS
+            # Netavark also publishes with NAT and may create no listening socket.
+            # Withdraw unconfirmed forwards if the engine is unavailable.
+            woke.clear()                        # a command that lands during the ask counts
+            answer = asker.answer()
+            if answer is None and not asker.ready:
+                answer = _fresh_ask(machine)   # this machine cannot keep a login open
+            ports = _published_ports(answer, grade_port) if answer is not None else set()
+            _sync(api, forwarded, ports, warned)
+            follow = _FOLLOW_UPS if woke.wait(timeout=follow[0]) else follow[1:]
     finally:
         asker.close()
 
