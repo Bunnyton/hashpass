@@ -83,3 +83,17 @@ def test_history_fragment_and_signature_change_with_new_commands():
     frag2, sig2 = render_history_live("s1", "lab:1", {}, sessions=two, now=1100.0)
     assert sig1 != sig2
     assert "<html" not in frag2 and "/home" in frag2 and "pwd" in frag2
+
+
+@pytest.mark.tier1
+def test_history_says_a_credit_came_from_the_device():
+    """A recovered credit (design 2026-12-21) is marked for the teacher, with or without a session."""
+    rec = {"status": "passed", "recovered": "2026-12-21T10:00:00Z"}
+    bare = render_history("s1", "lab:1", rec, sessions=[])
+    assert "восстановлен с устройства ученика" in bare and "21.12.2026 10:00 UTC" in bare
+    assert "Команд пока нет" not in bare                    # nothing will appear here by itself
+    kept = render_history("s1", "lab:1", rec, sessions=[_session("b" * 32, "passed", 200.0, [("ls -l", "total 0\n")])],
+                          now=10_000.0)
+    assert "✓ решение" in kept and "восстановлен с устройства ученика" in kept
+    plain = render_history("s1", "lab:1", {"status": "passed"}, sessions=[], now=10_000.0)
+    assert "восстановлен" not in plain

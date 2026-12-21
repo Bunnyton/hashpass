@@ -39,7 +39,7 @@ from http import HTTPStatus
 from http.client import IncompleteRead
 from pathlib import Path
 
-from hashpass import apparmor, course_cache, machines
+from hashpass import apparmor, course_cache, machines, recovery
 from hashpass.account import current as account_current
 from hashpass.architecture import SUPPORTED_ARCHES, current_arch, native_arch, target_arch
 from hashpass.attempts import (
@@ -2059,11 +2059,13 @@ def cmd_login(env: Home, registry: str | None = None, io: Io | None = None, *,
     if cached_user is not None:
         if if_needed:
             recover_login_grades(env, url, cached_user, _pool_token(env, url) or "")
+            _say_restored(io, restore_progress(env, url, cached_user, _pool_token(env, url) or ""))
             io.write(f"\x1b[2m✓ уже вошли: {cached_user} (токен в кэше)\x1b[0m\n")
             return 0
         user = _ask_relogin(env, url, io, cached_user)
         if user is None:
             recover_login_grades(env, url, cached_user, _pool_token(env, url) or "")
+            _say_restored(io, restore_progress(env, url, cached_user, _pool_token(env, url) or ""))
             io.write(f"\x1b[2m✓ остаёмся: {cached_user}\x1b[0m\n")
             return 0
     else:
@@ -2081,6 +2083,7 @@ def cmd_login(env: Home, registry: str | None = None, io: Io | None = None, *,
         io.write(f"{exc}\n")
         return 1
     recover_login_grades(env, url, user, _pool_token(env, url) or "")
+    _say_restored(io, restore_progress(env, url, user, _pool_token(env, url) or ""))
     return 0
 
 
@@ -2916,6 +2919,7 @@ def cmd_pool_login(env: Home, pool_url: str | None = None, io: Io | None = None)
         user = _ask_relogin(env, url, io, cached_user)
         if user is None:
             recover_login_grades(env, url, cached_user, _pool_token(env, url) or "")
+            _say_restored(io, restore_progress(env, url, cached_user, _pool_token(env, url) or ""))
             io.write(f"\x1b[2m✓ остаёмся: {cached_user}\x1b[0m\n")
             return 0
     else:
@@ -2929,6 +2933,7 @@ def cmd_pool_login(env: Home, pool_url: str | None = None, io: Io | None = None)
     save_pool(env, url, user)
     recover_login_grades(env, url, user, token)
     io.write(f"\x1b[32m✓ вход выполнен\x1b[0m: {user}\n")
+    _say_restored(io, restore_progress(env, url, user, _pool_token(env, url) or ""))
     return 0
 
 
@@ -3062,6 +3067,7 @@ def pull_new(env: Home, url: str, token: str, *, workers: int = 8) -> tuple[int,
         msg = "Пул недоступен. Загруженные задания можно открыть командой hashpass run."
         raise RuntimeError(msg)
     replay_pending(env, url, token_user(token) or "", token)
+    restore_progress(env, url, token_user(token) or "", token)
     return _pull_course_entries(client, store, [e for e in rows if runnable(e)], workers=workers)
 
 
@@ -3299,6 +3305,34 @@ def _replay_files(url: str, token: str, paths: Iterable[Path]) -> int:
     return sent
 
 
+def _public_pool(url: str) -> bool:
+    """Whether `url` is the public pool under any of its addresses -- where the pool's gap happened."""
+    return registry_key(url) in (registry_key(POOL_URL), *LEGACY_POOL_HOSTS)
+
+
+def restore_progress(env: Home, url: str, user: str, token: str) -> int:
+    """
+    One-time (design 2026-12-21): credit `user` with what this device proved since 2026-11-21.
+
+    The pool credited almost nothing of what was solved then; `recovery` finds the marks, the
+    saved solutions and the old flat outbox, and sends them until the pool has answered. The
+    marks name no account: only a token that provably is `user`'s may carry them to the pool.
+    It runs after `recover_login_grades` (the queued submissions) and for the public pool only:
+    a local pool keeps its own record and has no `/recover`.
+    """
+    if not (url and user and token) or token_user(token) != user or not _public_pool(url):
+        return 0
+    try:
+        return recovery.recover(env.root, RemoteRegistry(url), url, user, token)[0]
+    except (urllib.error.HTTPError, urllib.error.URLError, RuntimeError, OSError, ValueError):
+        return 0                    # a one-time pass never keeps the student from their tasks
+
+
+def _say_restored(io: Io | None, restored: int) -> None:
+    if restored and io is not None:
+        io.write(f"\x1b[32mвосстановлено зачётов: {restored}\x1b[0m\n")
+
+
 def _solved_path(env: Home) -> Path:
     return env.root / "solved.json"
 
@@ -3323,7 +3357,7 @@ def mark_solved(env: Home, ref: str) -> None:
     _solved_path(env).write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def pool_status(env: Home, url: str, token: str, user: str) -> list[dict[str, object]]:
+def pool_status(env: Home, url: str, token: str, user: str, io: Io | None = None) -> list[dict[str, object]]:
     """
     Per available task: {number, title, ref, local, server}.
 
@@ -3333,6 +3367,7 @@ def pool_status(env: Home, url: str, token: str, user: str) -> list[dict[str, ob
     entries, online = course_cache.CourseCatalog(env.root, url, user).fetch(client, token, ImageStore(env.images))
     if online:
         replay_pending(env, url, user, token)
+        _say_restored(io, restore_progress(env, url, user, token))
     try:
         mine = client.progress(token=token).get(user, {}) if online else {}
     except (urllib.error.URLError, RuntimeError):
@@ -3382,7 +3417,7 @@ def _render_pool_menu(rows: list[dict[str, object]], user: str) -> str:
 
 def _resync(env: Home, url: str, user: str, token: str, io: Io) -> None:
     """Retry the original grades and sessions still awaiting acknowledgement."""
-    sent = replay_pending(env, url, user, token)
+    sent = replay_pending(env, url, user, token) + restore_progress(env, url, user, token)
     io.write(f"\x1b[36mсамопроверка: зачтено {sent}\x1b[0m\n")
 
 
@@ -3432,7 +3467,7 @@ def cmd_pool_home(env: Home, io: Io | None = None) -> int:  # noqa: C901  (TTY b
     recover_login_grades(env, url, user, token)
     # No blocking pull at startup — a task's image is fetched on demand by cmd_pool_run.
     while True:
-        rows = pool_status(env, url, token, user)
+        rows = pool_status(env, url, token, user, io)
         if not rows:
             io.write("в пуле пока нет доступных заданий\n")
             return 0
@@ -3566,6 +3601,7 @@ def _run_pool_task(env: Home, url: str, user: str, token: str, ref: str,  # noqa
     client = RemoteRegistry(url, token=token)
     if online:
         replay_pending(env, url, user, token)
+        restore_progress(env, url, user, token)
     entry = entry or {"ref": ref}
     with store.running():
         run_ref, online = _prepare_course_run(env, client, store, entry, io, online=online, update=update)

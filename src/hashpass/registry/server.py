@@ -117,6 +117,7 @@ _ROLE_RU = {"owner": "владелец", "admin": "админ", "author": "ав�
 _MAX_REASON = 500                # a rejection reason, shown to the author
 _REJECTED_BLOCK = "rejected"     # the virtual block of rejected tasks (author + admin)
 _REJECTED_SHOWN = 7 * 24 * 60 * 60  # a rejected proposal stays in «Мои предложения» a week
+_RECOVER_SINCE = 1795208400     # 2026-11-21 00:00 Moscow: from this day on a device's proof may credit (design 2026-12-21)
 _STUDENT_FIELDS = frozenset(("number", "name", "version", "digest", "ref", "block_id",
                              "block_name", "available", "hidden", "block_open"))
 _MAX_ATTACH = 8 * 1024 * 1024   # per-file attachment cap (8 MiB)
@@ -129,7 +130,12 @@ _RESET_TTL = 2 * 24 * 60 * 60            # password-reset links live 2 days
 
 def _now() -> str:
     """UTC timestamp (ISO-8601, second precision) for progress records."""
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return _stamp(time.time())
+
+
+def _stamp(sec: float) -> str:
+    """UTC timestamp (ISO-8601, second precision) of a moment -- a credit's own time, not the pool's."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sec))
 
 
 def _parse_multipart(body: bytes, content_type: str) -> tuple[dict[str, str], dict[str, tuple[str, bytes]]]:
@@ -626,6 +632,7 @@ class PoolServer:
         app.add_url_rule("/attempt", "attempt", self._route_attempt, methods=["POST"])
         app.add_url_rule("/solutions", "solutions", self._route_solutions, methods=["GET"])
         app.add_url_rule("/solution/<path:ref>", "solution", self._route_solution, methods=["GET"])
+        app.add_url_rule("/recover", "recover", self._route_recover, methods=["POST"])
         app.add_url_rule("/me", "me", self._route_me, methods=["GET"])
         app.add_url_rule("/users/search", "user_search", self._route_user_search, methods=["GET"])
         app.add_url_rule("/users/<user>/exists", "user_exists",
@@ -1653,6 +1660,62 @@ class PoolServer:
         if sol is None:
             return self._empty(HTTPStatus.NOT_FOUND)
         return self._json(HTTPStatus.OK, sol)
+
+    def _route_recover(self) -> Response:
+        """
+        Credit what the student's device proved but the pool never got (design 2026-12-21).
+
+        The pool credited almost nothing solved from 2026-11-21 to 2026-12-19; the proof stayed on
+        the devices. A proof is `{ref, at, session?}`; the answer says per ref what became of it.
+        """
+        user = self._token_user()
+        if user is None:
+            return self._empty(HTTPStatus.UNAUTHORIZED)
+        data = request.get_json(silent=True) or {}
+        proofs = data.get("proofs") if isinstance(data, dict) else None
+        if not isinstance(proofs, list):
+            return self._empty(HTTPStatus.BAD_REQUEST)
+        return self._json(HTTPStatus.OK, {"recovered": dict(self._recover_one(user, proof) for proof in proofs)})
+
+    def _recover_one(self, user: str, proof: object) -> tuple[str, str]:
+        """Credit one proof for `user`; (ref, status): restored / passed / unknown / old / bad."""
+        if not isinstance(proof, dict):
+            return "", "bad"
+        ref, at = str(proof.get("ref") or ""), proof.get("at")
+        if not ref or not isinstance(at, (int, float)) or isinstance(at, bool):
+            return ref, "bad"
+        if at < _RECOVER_SINCE:
+            return ref, "old"
+        if self._credited(user, ref):
+            return ref, "passed"                   # credited once: a proof rewrites nothing
+        repo, _, tag = ref.partition(":")
+        try:
+            course = self._recovery_course(user, repo, tag)
+            known = course is not None or (self.repo(repo).exists and self._may_see_repo(user, repo))
+        except UnsafeRepoNameError:
+            known = False
+        if not known:
+            return ref, "unknown"
+        session = proof.get("session")
+        session = session if isinstance(session, dict) and session.get("ref", ref) == ref else None
+        extra: dict[str, object] = {"course": course.ref} if course is not None else {"outside": True}
+        extra["recovered"] = _now()
+        gkey = global_key(self.secret, user, ref)   # bound to the authenticated principal
+        self.progress().record(user, ref, status="passed", ts=_stamp(at), global_key=gkey, digest="",
+                               history=_sanitize_history(session.get("entries")) if session else None,
+                               extra=extra)
+        if course is not None:
+            self.course_api.enrollments.enroll(user, course.id)   # as a submit in the course does
+        if session is not None:
+            self.attempts().restore(user, ref, session)
+        return ref, "restored"
+
+    def _recovery_course(self, user: str, repo: str, tag: str) -> course_model.Course | None:
+        """Return the course a recovered credit belongs to: one holding `repo:tag` that `user` may play -- theirs first."""
+        holding = self.course_api.courses.courses_with(repo, tag)
+        started = self.course_api.enrollments.of(user)
+        playable = [c for c in holding if not c.closed and can(user, self.pool_perms(user), c, "play")]
+        return next((c for c in playable if c.id in started), playable[0] if playable else None)
 
     def _route_progress(self) -> Response:
         user = self._token_user()

@@ -140,6 +140,34 @@ class AttemptStore:
         rec["updated"] = now
         self._write(path, rec)
 
+    def restore(self, user: str, ref: str, rec: dict[str, object], *, now: float | None = None) -> bool:
+        """
+        Keep a passed session the student's device saved (the recovery of 2026-12-21).
+
+        A solution the pool already has is never replaced. The device's own `started`/`updated`
+        are kept, so the history page shows when the task was really solved; the caps of a
+        streamed session apply to a restored one too.
+        """
+        sid = str(rec.get("session_id") or "")
+        if not _SID_RE.match(sid) or self.solution(user, ref) is not None:
+            return False
+        now = time.time() if now is None else now
+        at = lambda value: float(value) if isinstance(value, (int, float)) and value > 0 else now  # noqa: E731
+        entries: list[dict[str, object]] = []
+        used = 0
+        truncated = bool(rec.get("truncated"))
+        for entry in sanitize_entries(rec.get("entries")):
+            size = len(str(entry["output"]))
+            if used + size > MAX_SESSION_OUTPUT:
+                truncated = True
+                break
+            used += size
+            entries.append(entry)
+        self._write(self._path(user, ref, sid), {"ref": ref, "session_id": sid, "started": at(rec.get("started")),
+                                                 "updated": at(rec.get("updated")), "final": "passed",
+                                                 "truncated": truncated, "entries": entries})
+        return True
+
     def _rotate(self, user: str, ref: str) -> None:
         """Keep the newest KEEP_ATTEMPTS unpassed sessions of a task; passed ones always stay."""
         unpassed = [s for s in self.sessions(user, ref) if s.get("final") != "passed"]

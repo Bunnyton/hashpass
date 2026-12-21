@@ -11,7 +11,7 @@ from contextlib import contextmanager, suppress
 from importlib import metadata
 from pathlib import Path
 
-__version__ = "0.3.8"  # informational; updates follow the commit on `main`, not this number
+__version__ = "0.3.9"  # informational; updates follow the commit on `main`, not this number
 _ARCHIVE_COMMIT = "$Format:%H$"  # git archive stamps source tarballs, including the offline wheel
 
 _REPO = "Bunnyton/hashpass"

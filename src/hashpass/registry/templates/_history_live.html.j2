@@ -11,6 +11,7 @@
 {% endmacro %}
 <p class='sub'><a class='mono' href='/web/image/{{ ref_url }}'>{{ ref }}</a>{% if solution %} — <span class='ok'>зачтено</span>{% elif attempts or rows %} — <span class='run'>выполняется</span>{% endif %}
 {% if live %} <span class='pill warn live-dot'>● сейчас решает</span>{% endif %}</p>
+{% if recovered %}<p class='sub small'>зачёт восстановлен с устройства ученика {{ recovered }}</p>{% endif %}
 <div class='flags'>
 <span class='pill'>всего: {{ total }}</span>
 <span class='pill{% if pasted %} no{% endif %}'>вставок: {{ pasted }}</span>
@@ -42,5 +43,6 @@
 {% if rows %}
 {{ commands(rows) }}
 {% elif not solution and not attempts %}
-<p class='sub'>Команд пока нет. Как только в консоли задания что-то введут, команда и её вывод появятся здесь сами.</p>
+{% if recovered %}<p class='sub'>Сессия не сохранилась: зачёт поставлен по отметке устройства ученика.</p>
+{% else %}<p class='sub'>Команд пока нет. Как только в консоли задания что-то введут, команда и её вывод появятся здесь сами.</p>{% endif %}
 {% endif %}

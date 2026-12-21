@@ -536,10 +536,22 @@ class PoolTUI(App):
         self._sync_worker.start()
 
     def _sync_solutions(self, url: str, user: str, token: str) -> None:
-        """Background: send sessions left offline; pull solutions solved on other devices."""
-        from hashpass.cli import load_solved, mark_solved, recover_login_grades  # noqa: PLC0415
+        """
+        Background: the two one-time recovery passes, sessions left offline, solutions from other devices.
+
+        First the queued submissions of this account (`recover_login_grades`), then what the
+        device proved without one (`restore_progress`): a «failed» the first pass leaves behind
+        is overwritten by the second.
+        """
+        from hashpass.cli import (  # noqa: PLC0415
+            load_solved,
+            mark_solved,
+            recover_login_grades,
+            restore_progress,
+        )
         client = RemoteRegistry(url)
         credited = recover_login_grades(self.env, url, user, token, include_pending=True)
+        restored = restore_progress(self.env, url, user, token)
         solved = load_solved(self.env)
         marked: list[str] = []
 
@@ -550,9 +562,15 @@ class PoolTUI(App):
         pulled = 0
         with contextlib.suppress(Exception):
             pulled = sync_solutions(self.env.root, client, token, mark)
-        if (credited or pulled or marked) and token == self.token:
+        if (credited or restored or pulled or marked) and token == self.token:
             with contextlib.suppress(Exception):          # the app may be closing
-                self.call_from_thread(self._reload_catalog)
+                self.call_from_thread(self._credits_changed, restored)
+
+    def _credits_changed(self, restored: int) -> None:
+        """Redraw with what the pool now has; say when credits came back from this device."""
+        self._reload_catalog()
+        if restored:
+            self.notify(f"Восстановлено зачётов: {restored}", severity="information", timeout=8)
 
     # -- courses (spec 2026-10-21 §9) ----------------------------------------
 

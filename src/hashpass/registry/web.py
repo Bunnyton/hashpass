@@ -534,7 +534,9 @@ def _history_context(user: str, ref: str, record: dict,  # noqa: PLR0913
             "matches": matches, "extras": max(0, total - matches), "has_ref": bool(ref_set),
             "rows": [] if sessions else rows,
             "solution": _session_view(solution, ref_set, now) if solution else None,
-            "attempts": views, "live": any(v["live"] for v in views), "sig": sig}
+            "attempts": views, "live": any(v["live"] for v in views), "sig": sig,
+            # a credit the student's device proved (2026-12-21), not one the pool received live
+            "recovered": ts_html(record["recovered"]) if record.get("recovered") else ""}
 
 
 def render_history(user: str, ref: str, record: dict,  # noqa: PLR0913

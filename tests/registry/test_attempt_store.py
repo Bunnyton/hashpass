@@ -91,3 +91,22 @@ def test_old_attempts_of_a_passed_task_expire_the_solution_stays(tmp_path):
     st.summary("u", now=61 * day)
     assert {s["session_id"] for s in st.sessions("u", "done:1")} == {"2" * 32, "3" * 32}
     assert [s["session_id"] for s in st.sessions("u", "open:1")] == ["4" * 32]
+
+
+@pytest.mark.tier1
+def test_restore_keeps_a_device_session_once_under_the_same_caps(tmp_path):
+    """The recovery of 2026-12-21: a passed session the student's device saved becomes the solution."""
+    st = AttemptStore(tmp_path)
+    big = "x" * (16 * 1024)
+    rec = {"ref": "r:1", "session_id": SID, "started": 100.0, "updated": 190.0, "final": "passed",
+           "entries": [_e(f"cmd{i}", big) for i in range(40)]}       # 40 x 16 KiB > 512 KiB
+    assert st.restore("u", "r:1", rec, now=5000) is True
+    sol = st.solution("u", "r:1")
+    assert (sol["started"], sol["updated"], sol["final"], sol["truncated"]) == (100.0, 190.0, "passed", True)
+    assert 0 < len(sol["entries"]) < 40 and sum(len(e["output"]) for e in sol["entries"]) <= 512 * 1024
+    assert st.solutions("u") == {"r:1": {"session_id": SID, "at": 190.0}}
+    assert st.restore("u", "r:1", rec | {"session_id": "d" * 32}) is False    # the first solution stays
+    assert st.solution("u", "r:1")["session_id"] == SID
+    assert st.restore("u", "r:2", rec | {"session_id": "../x"}) is False      # a bad id is refused
+    assert st.restore("u", "r:2", rec | {"session_id": "d" * 32, "started": None, "updated": "soon"}, now=5000) is True
+    assert (st.solution("u", "r:2")["started"], st.solution("u", "r:2")["updated"]) == (5000, 5000)   # no moments of its own

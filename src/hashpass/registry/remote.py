@@ -967,6 +967,11 @@ class RemoteRegistry:
         return self._get_json(f"/solution/{urllib.parse.quote(ref, safe='/:')}{query}",
                               token=self._auth_token(token))
 
+    def recover(self, proofs: list[dict[str, object]], *, token: str | None = None) -> dict[str, str]:
+        """Credit what this device proved (the recovery of 2026-12-21); {ref: status} for every proof."""
+        answered = self._post_json("/recover", {"proofs": proofs}, token=self._auth_token(token))
+        return {str(ref): str(status) for ref, status in answered.get("recovered", {}).items()}
+
     def progress(self, *, token: str | None = None) -> dict[str, object]:
         """Return progress: an author sees every student; a student sees only their own."""
         result = self._get_json("/progress", token=self._auth_token(token))
