@@ -34,7 +34,7 @@ stage
 
 stage
   say "Какой процессор у этой машины?"
-  accept output "model name\s*:"
+  accept output "^(model name|CPU implementer|CPU part)[ \t]*:"
   neutral ls pwd cd
   on pass say "А теперь глянь ls -l: у этого файла размер 0. Его содержимое ядро сочиняет в момент чтения — на диске его нет."
   hint tries 5 say "Про железо знает ядро. В каком каталоге из карты оно показывает себя файлами?"
