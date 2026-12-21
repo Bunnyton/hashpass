@@ -14,6 +14,9 @@ run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/wik
 
 hidden hp
 
+# Сайт открывается и на компьютере ученика: 3000 — из условия, 8080 — из эталона.
+ports 3000 8080
+
 settings
   pager on
 

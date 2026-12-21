@@ -21,6 +21,9 @@ run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/sho
 
 hidden hp
 
+# Витрина открывается и на компьютере ученика.
+ports 8081
+
 settings
   pager on
 

@@ -11,6 +11,9 @@ run chown -R student:student /home/student/blog
 
 hidden hp
 
+# Блог открывается и на компьютере ученика.
+ports 8080
+
 settings
   pager on
 

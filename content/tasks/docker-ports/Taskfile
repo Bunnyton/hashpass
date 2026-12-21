@@ -15,6 +15,9 @@ run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/wik
 
 hidden hp
 
+# Обе вики открываются и на компьютере ученика.
+ports 8080 8070
+
 settings
   pager on
 

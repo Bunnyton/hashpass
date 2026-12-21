@@ -17,6 +17,9 @@ run chown -R student:student /home/student/recipes
 
 hidden hp
 
+# Сайт открывается и на компьютере ученика.
+ports 8083
+
 settings
   pager on
 
