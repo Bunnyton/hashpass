@@ -48,7 +48,12 @@ def _published_ports(output: str, grade_port: int) -> set[tuple[str, int]]:
 
 
 def _ask_argv(machine: str) -> list[str]:
-    return ["sudo", "machinectl", "shell", f"student@{machine}", "/bin/sh", "-c", _LOOP, "sh", *_PODMAN_PORTS]
+    # `-n`: never a password question. This session is opened while the student's console owns the
+    # terminal, and a sudo that asks reads the password from that very terminal -- two readers
+    # shared the keystrokes, and under load the prompt took almost all of them («нажатие
+    # срабатывает с 10-15 раза», 2026-12-22). Without the right the session fails at once and the
+    # ports are simply not announced; the password belongs to ensure_sudo, in the plain terminal.
+    return ["sudo", "-n", "machinectl", "shell", f"student@{machine}", "/bin/sh", "-c", _LOOP, "sh", *_PODMAN_PORTS]
 
 
 class _PortAsker:

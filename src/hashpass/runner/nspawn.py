@@ -131,8 +131,11 @@ class NspawnRunner:
         if argv[:2] == ["sh", "-c"]:
             b64 = base64.b64encode(argv[2].encode("utf-8")).decode("ascii")
             argv = ["/bin/sh", "-c", f"echo {b64} | base64 -d | /bin/sh"]
+        # `-n`: the console owns the terminal while this runs, and a sudo that asks would read
+        # its password from it -- the student's own keystrokes (2026-12-22). No right -> a
+        # failure at once; the password is asked by ensure_sudo, in the plain terminal.
         p = subprocess.run(
-            ["sudo", "machinectl", "shell", self.live_machine, *argv],
+            ["sudo", "-n", "machinectl", "shell", self.live_machine, *argv],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", check=False,
         )
         return RunResult("", p.stderr, p.returncode)

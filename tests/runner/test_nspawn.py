@@ -70,7 +70,8 @@ def test_run_live_goes_through_the_booted_console_machine(tmp_path, monkeypatch)
     r = NspawnRunner(tmp_path)
     r.live_machine = "hp-abc"
     assert r.run_live(["sh", "-c", "echo x > /home/student/f"]).exit_code == 0
-    assert calls[-1][:6] == ["sudo", "machinectl", "shell", "hp-abc", "/bin/sh", "-c"]
+    # `-n`: the console owns the terminal, and a sudo that asks reads its password there (2026-12-22)
+    assert calls[-1][:7] == ["sudo", "-n", "machinectl", "shell", "hp-abc", "/bin/sh", "-c"]
     r.live_machine = None                                  # no console (build): plain run
     r.run_live(["true"])
     assert calls[-1][:2] == ["sudo", "systemd-nspawn"]
@@ -95,7 +96,7 @@ def test_run_live_script_survives_systemd_expansion(tmp_path, monkeypatch):
     r.live_machine = "hp-abc"
     script = 'at=3; f="x y"; echo "${at}a $f $((at + 1))" > ' + str(tmp_path / "out")
     r.run_live(["sh", "-c", script])
-    sent = calls[-1][4:]
+    sent = calls[-1][calls[-1].index("hp-abc") + 1:]         # what follows the machine's name
     assert sent[:2] == ["/bin/sh", "-c"]
     assert not any("$" in a or "{" in a for a in sent)
     real_run(sent, check=True)                             # what the machine's /bin/sh would do

@@ -100,8 +100,11 @@ def test_the_session_is_asked_only_once_its_login_is_through(monkeypatch):
 
 @pytest.mark.tier1
 def test_the_session_runs_podman_port_as_the_student():
+    # `-n`: the session is opened under the student's console. A sudo without a credential reads
+    # its password from that very terminal regardless of its pipes, and took the student's
+    # keystrokes (2026-12-22); `-n` makes it fail at once instead of asking.
     assert _ask_argv("hp-test") == [
-        "sudo", "machinectl", "shell", "student@hp-test", "/bin/sh", "-c", _LOOP, "sh",
+        "sudo", "-n", "machinectl", "shell", "student@hp-test", "/bin/sh", "-c", _LOOP, "sh",
         "/usr/bin/podman", "--remote", "--url", "unix:///run/docker.sock", "port", "--all",
     ]
 
