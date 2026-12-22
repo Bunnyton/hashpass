@@ -6,10 +6,12 @@
   <title>{{ ref }} · Терминал HashPass</title>
   <link rel="stylesheet" href="/static/course-terminal.css">
   <script defer src="/static/course-terminal.js"></script>
+<link rel='stylesheet' href='/static/terminal-face.css'>
+<script defer src='/static/terminal-face.js'></script>
 </head>
 <body>
   <header>
-    <div class="brand"><span class="mark" aria-hidden="true">›_</span>hash<span>pass</span></div>
+    <div class="brand">{% include '_terminal_face.html.j2' %}hash<span>pass</span></div>
     <span class="course">{{ course }}</span>
   </header>
   <main>

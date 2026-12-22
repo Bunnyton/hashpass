@@ -21,8 +21,6 @@ a{color:var(--accent)}
   backdrop-filter:saturate(1.4) blur(8px);border-bottom:1px solid var(--border);
   display:flex;gap:4px;align-items:center;padding:10px 24px}
 .nav .brand{display:flex;align-items:center;gap:9px;font-weight:800;letter-spacing:-.01em;margin-right:16px}
-.nav .brand .logo{width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,var(--accent),#7aa8ff);
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
 .nav .brand b{color:var(--accent);font-weight:800}
 .nav a{color:var(--muted);text-decoration:none;padding:7px 12px;border-radius:8px;font-weight:600;font-size:14px;
   transition:background .15s,color .15s}

@@ -1,0 +1,38 @@
+.brand .terminal-face {
+  display: inline-block;
+  flex: none;
+  border: 1px solid #354657;
+  border-radius: 6px;
+  background: #18232e;
+  color: #a4d6bb;
+  overflow: hidden;
+  user-select: none;
+}
+
+.terminal-face::before {
+  content: '';
+  display: block;
+  height: 8px;
+  border-bottom: 1px solid #405265;
+  background:
+    radial-gradient(circle at 6px 4px, #9fb3c1 1px, transparent 1.5px),
+    radial-gradient(circle at 11px 4px, #9fb3c1 1px, transparent 1.5px),
+    radial-gradient(circle at 16px 4px, #9fb3c1 1px, transparent 1.5px),
+    #304050;
+}
+
+.brand .terminal-expression {
+  display: block;
+  margin: 3px 6px 4px;
+  color: inherit;
+  font: normal 12px/14px 'DejaVu Sans Mono', Consolas, monospace;
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  white-space: pre;
+  text-align: left;
+}
+
+.terminal-expression .face-eyes {
+  color: #c5f7d8;
+  font-weight: bold;
+}

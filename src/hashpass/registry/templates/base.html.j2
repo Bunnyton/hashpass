@@ -9,12 +9,16 @@
 <script src='https://unpkg.com/htmx.org@2.0.4' defer></script>
 <title>{{ title }}</title>
 {% block head %}{% endblock %}
+{% if nav %}
+<link rel='stylesheet' href='/static/terminal-face.css'>
+<script defer src='/static/terminal-face.js'></script>
+{% endif %}
 </head>
 <body data-tz='{{ viewer_tz() }}'>
 <a class='skip-link' href='#main'>К содержимому</a>
 {%- if nav %}
 <header class='nav'>
-<a class='brand' href='/' aria-label='hashpass — на главную'><span class='logo' aria-hidden='true'></span><span class='brand-name'>hash<b>pass</b></span></a>
+<a class='brand' href='/' aria-label='hashpass — на главную'>{% include '_terminal_face.html.j2' %}<span class='brand-name'>hash<b>pass</b></span></a>
 <nav class='nav-main' aria-label='Разделы'>
 {%- if courses_on() %}
 <a href='/'{% if active == '/' %} class='on' aria-current='page'{% endif %}>Главная</a>

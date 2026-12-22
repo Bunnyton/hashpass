@@ -15,7 +15,7 @@ header, main { width: min(96rem, 100%); margin: auto; padding-inline: clamp(14px
 header { display: flex; align-items: center; gap: 20px; min-height: 60px; border-bottom: 1px solid var(--line) }
 .brand { display: flex; align-items: center; font-weight: 750; letter-spacing: -.04em; font-size: 19px }
 .brand span, .result-icon { color: var(--mint) }
-.mark { margin-right: 9px; font: bold 18px monospace; letter-spacing: -3px; border: 1px solid #375951; border-radius: 6px; padding: 1px 8px 3px 4px }
+.brand .terminal-face { margin-right: 9px }
 .course { color: var(--muted); overflow-wrap: anywhere; border-left: 1px solid var(--line); padding-left: 18px }
 main { height: calc(100dvh - 60px); min-height: 330px; display: flex; flex-direction: column; padding-block: clamp(10px, 2.5vh, 30px) 12px }
 h1 { margin: 0 0 .55em; font: 600 clamp(17px, 2.6vw, 30px)/1.25 ui-monospace, monospace; overflow-wrap: anywhere }
