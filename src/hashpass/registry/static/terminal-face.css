@@ -1,3 +1,13 @@
+.nav { padding-block: 1px; }
+.nav .brand { padding-block: 0; }
+@media (max-width: 700px) {
+  .nav { gap: 2px; }
+  .nav .brand { gap: 5px; padding-inline: 0; margin-right: 0; }
+  .nav a, .nav .btn.sm { padding-inline: 5px; }
+  .nav .btn.sm { margin-left: 0; }
+  .nav .sp { display: none; }
+}
+
 .brand .terminal-face {
   display: inline-block;
   flex: none;
@@ -6,14 +16,14 @@
   background: #18232e;
   color: #a4d6bb;
   position: relative;
-  margin-block-start: 18px;
+  margin-block-start: 8px;
   user-select: none;
 }
 
 .terminal-face::before {
   content: '';
   display: block;
-  height: 8px;
+  height: 6px;
   border-radius: 5px 5px 0 0;
   border-bottom: 1px solid #405265;
   background:
@@ -25,9 +35,9 @@
 
 .brand .terminal-expression {
   display: block;
-  margin: 3px 6px 4px;
+  margin: 1px 5px 3px;
   color: inherit;
-  font: normal 12px/14px 'DejaVu Sans Mono', Consolas, monospace;
+  font: normal 11px/12px 'DejaVu Sans Mono', Consolas, monospace;
   font-variant-ligatures: none;
   letter-spacing: 0;
   white-space: pre;
@@ -41,11 +51,12 @@
 
 .terminal-face .holiday-hat {
   position: absolute;
-  top: -14px;
+  top: -7px;
   right: -5px;
   width: 36px;
   height: 22px;
-  transform: rotate(12deg);
+  transform: rotate(12deg) scale(.8);
+  transform-origin: right bottom;
   background: radial-gradient(circle at 32px 10px, #fff8ec 3px, #c8c0b9 3.6px, transparent 4px);
   pointer-events: none;
   filter: drop-shadow(0 1px 1px #18232e40);
