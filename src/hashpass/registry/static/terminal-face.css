@@ -5,7 +5,8 @@
   border-radius: 6px;
   background: #18232e;
   color: #a4d6bb;
-  overflow: hidden;
+  position: relative;
+  margin-block-start: 18px;
   user-select: none;
 }
 
@@ -13,6 +14,7 @@
   content: '';
   display: block;
   height: 8px;
+  border-radius: 5px 5px 0 0;
   border-bottom: 1px solid #405265;
   background:
     radial-gradient(circle at 6px 4px, #9fb3c1 1px, transparent 1.5px),
@@ -35,4 +37,60 @@
 .terminal-expression .face-eyes {
   color: #c5f7d8;
   font-weight: bold;
+}
+
+.terminal-face .holiday-hat {
+  position: absolute;
+  top: -14px;
+  right: -5px;
+  width: 36px;
+  height: 22px;
+  transform: rotate(12deg);
+  background: radial-gradient(circle at 32px 10px, #fff8ec 3px, #c8c0b9 3.6px, transparent 4px);
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px #18232e40);
+}
+.holiday-hat::before {
+  content: '';
+  position: absolute;
+  inset: 0 4px 3px 1px;
+  background: linear-gradient(120deg, #f05147 30%, #c32437 65%, #942139 82%);
+  clip-path: polygon(0 100%, 16% 57%, 40% 15%, 59% 2%, 74% 7%, 100% 44%, 74% 32%, 84% 98%);
+}
+.holiday-hat::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 29px;
+  height: 6px;
+  background: #fff8ec;
+  border-radius: 4px;
+  box-shadow: inset 0 -1px 0 #d9cfc5;
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  body::after {
+    content: '';
+    position: fixed;
+    inset: -192px -12px 0;
+    z-index: 51;
+    pointer-events: none;
+    --snow: #80a9c380;
+    background-image:
+      radial-gradient(circle at 18px 22px, var(--snow) 1.5px, transparent 2px),
+      radial-gradient(circle at 141px 61px, var(--snow) 1px, transparent 1.5px),
+      radial-gradient(circle at 210px 124px, var(--snow) 2px, transparent 2.5px),
+      radial-gradient(circle at 65px 146px, var(--snow) 1px, transparent 1.5px);
+    background-size: 269px 192px;
+    animation: holiday-snow 5s linear infinite;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  body::after { --snow: #eff8ffc2; }
+}
+@keyframes holiday-snow {
+  from { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(10px, 96px, 0); }
+  to { transform: translate3d(0, 192px, 0); }
 }
