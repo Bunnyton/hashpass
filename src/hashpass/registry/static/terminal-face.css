@@ -1,7 +1,7 @@
 .nav { padding-block: 1px; }
 .nav .brand { padding-block: 0; }
 @media (max-width: 700px) {
-  .nav { gap: 2px; }
+  .nav { gap: 2px; padding-inline: 6px; }
   .nav .brand { gap: 5px; padding-inline: 0; margin-right: 0; }
   .nav a, .nav .btn.sm { padding-inline: 5px; }
   .nav .btn.sm { margin-left: 0; }
