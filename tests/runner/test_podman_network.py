@@ -1,3 +1,4 @@
+import os
 import subprocess
 import threading
 import time
@@ -165,6 +166,31 @@ def test_wedged_helper_cleanup_has_a_deadline():
     helper.wait.side_effect = subprocess.TimeoutExpired("systemd-nspawn", 3)
     with pytest.raises(RuntimeError, match="hpn-test"):
         _stop_helper(helper, "hpn-test")
+
+
+@pytest.mark.tier1
+def test_the_slirp_helper_is_started_as_a_background_command_that_never_asks(monkeypatch, tmp_path):
+    """
+    The slirp helper is a background command and never asks.
+
+    It lives under the student's console for the whole session. sudo-rs (the sudo of Ubuntu
+    25.10+) reads the terminal of a command whose stdout is not a pipe -- half of every typed line
+    went into slirp4netns (2026-12-23) -- and a sudo without `-n` would ask its password there.
+    """
+    console = Mock(returncode=0)
+    console.poll.return_value = None
+    monkeypatch.setattr(network.subprocess, "Popen", Mock(return_value=console))
+    monkeypatch.setattr(network, "_leader", lambda _machine: os.getpid())
+    started = Mock(return_value=Mock())
+    monkeypatch.setattr(network.machines, "start_helper", started)
+    monkeypatch.setattr(network, "_preview", Mock())
+    monkeypatch.setattr(network, "_stop_helper", Mock())
+    monkeypatch.setattr(network, "_stop_nspawn", Mock())
+    run_podman_console(["sudo", "systemd-nspawn", "-b", "-M", "hp-1-aaaaaaaa", "-D", "/x"],
+                       "hp-1-aaaaaaaa", tmp_path, 4321)
+    argv = started.call_args.args[0]
+    assert argv[:3] == ["sudo", "-n", "systemd-nspawn"] and "--console=pipe" in argv
+    assert started.call_args.kwargs["stdin"] is subprocess.PIPE           # slirp's --exit-fd=0
 
 
 @pytest.mark.tier1

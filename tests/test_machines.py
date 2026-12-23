@@ -94,6 +94,40 @@ def test_lab_helpers_have_their_own_prefix_and_are_reaped_but_not_counted(monkey
 
 
 @pytest.mark.tier1
+def test_a_helper_under_a_console_writes_stdout_into_a_drained_pipe(monkeypatch) -> None:
+    """
+    Helpers (the slirp machine, a lab's holders) live as long as the student's console.
+
+    Classic sudo leaves the terminal alone once its stdin is no terminal; sudo-rs -- the sudo of
+    Ubuntu 25.10+ -- reads it unless the command's STDOUT is a pipe or a socket (2026-12-23: every
+    other key of a Docker console went into slirp4netns).
+    """
+    import stat  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+    real, seen = subprocess.Popen, {}
+
+    def popen(argv: list[str], **kwargs: object) -> subprocess.Popen:
+        seen["stdout"] = os.fstat(kwargs["stdout"]).st_mode
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(machines.subprocess, "Popen", popen)
+    helper = machines.start_helper(["sh", "-c", "head -c 300000 /dev/zero; cat"],
+                                   stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        assert stat.S_ISFIFO(seen["stdout"])              # a pipe, not /dev/null
+        drain = next(t for t in threading.enumerate() if t.name == "helper-output")
+        assert drain.is_alive()                           # 300 KB went through, and it keeps reading
+        helper.stdin.close()                              # nothing more: the helper ends, the pipe with it
+        helper.wait(timeout=10)
+        drain.join(timeout=5)
+        assert not drain.is_alive()
+    finally:
+        helper.kill()
+        helper.wait()
+
+
+@pytest.mark.tier1
 def test_no_room_counts_the_extra_machines_of_a_lab(monkeypatch) -> None:
     monkeypatch.setattr(machines, "_inotify_limit", lambda: 8 + 4 * 4)   # room for 4 consoles
     monkeypatch.setattr(machines, "running", lambda: 1)

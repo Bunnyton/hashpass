@@ -140,11 +140,13 @@ class LabRuntime:
     def _holder(self, key: str, argv: list[str]) -> None:
         name = machines.helper_name()
         self._holders[key] = name
-        self._procs.append(subprocess.Popen(
+        # start_helper: the holder lives under the student's console; its sudo must not read the
+        # terminal there (sudo-rs reads it unless the command's stdout is a pipe)
+        self._procs.append(machines.start_helper(
             ["sudo", "systemd-nspawn", "-q", "--console=pipe", "--register=yes", "-M", name,
              "--private-network", "--read-only", f"--bind={self.sock_dir}:{_GRADE_IN}",
              "-D", str(self.base), *argv],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 
     def _await_leaders(self) -> None:
         deadline = time.monotonic() + _LEADER_WAIT
@@ -160,13 +162,13 @@ class LabRuntime:
         """Start slirp4netns into the switch's netns (wire.py waits for its tap0)."""
         name = machines.helper_name()
         self._holders["<uplink>"] = name
-        self._procs.append(subprocess.Popen(
+        self._procs.append(machines.start_helper(
             ["sudo", "systemd-nspawn", "-q", "--console=pipe", "--register=yes", "-M", name,
              "--read-only", "--capability=CAP_NET_ADMIN,CAP_SYS_ADMIN", "--bind=/dev/net/tun",
              f"--bind-ro=/proc/{self._leaders['']}/ns/net:/run/netns/switch",
              "-D", str(self.base), _SLIRP, "--configure", "--mtu=65520", "--disable-host-loopback",
              f"--cidr={UPLINK_CIDR}", "--netns-type=path", "/run/netns/switch", "tap0"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 
     def _switch_sh(self, script: str, *, machines_too: bool) -> subprocess.CompletedProcess:
         """Run an sh script in the switch's netns with CAP_NET_ADMIN (machines' netns at /run/netns)."""

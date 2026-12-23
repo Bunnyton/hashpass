@@ -262,8 +262,11 @@ def run_podman_console(argv: list[str], machine: str, base: Path, grade_port: in
         name = machines.helper_name()
         log = stack.enter_context(tempfile.TemporaryFile())
         api = None if os.environ.get("HASHPASS_NO_PORT_PREVIEW") == "1" else control / "api"
-        helper = subprocess.Popen([
-            "sudo", "systemd-nspawn", "-q", "--console=pipe", "--register=yes", "-M", name,
+        # `-n`: a missing right fails at once instead of a password question under the console
+        # (ensure_sudo asks for it, in the plain terminal, before any console opens). Started
+        # through machines.start_helper: its sudo must leave the student's terminal alone.
+        helper = machines.start_helper([
+            "sudo", "-n", "systemd-nspawn", "-q", "--console=pipe", "--register=yes", "-M", name,
             "--read-only", "--drop-capability=all", "--no-new-privileges=yes", "--bind=/dev/net/tun",
             f"--bind-ro={leader}/ns/user:/run/netns/owner",
             f"--bind-ro={leader}/ns/net:/run/netns/console", f"--bind={control}:/run/hp-net",
@@ -271,7 +274,7 @@ def run_podman_console(argv: list[str], machine: str, base: Path, grade_port: in
             "--configure", "--disable-host-loopback", f"--cidr={UPLINK_CIDR}", "--netns-type=path",
             "--exit-fd=0", "--userns-path=/run/netns/owner",
             *(["--api-socket=/run/hp-net/api"] if api is not None else []), "/run/netns/console", "tap0",
-        ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+        ], stdin=subprocess.PIPE, stderr=log)
         try:
             _preview(console, helper, machine=machine, grade_port=grade_port, api=api)
         except RuntimeError as exc:

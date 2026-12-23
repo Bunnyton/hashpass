@@ -12,6 +12,7 @@ import contextlib
 import os
 import re
 import subprocess
+import threading
 import uuid
 from pathlib import Path
 
@@ -28,6 +29,33 @@ def machine_name() -> str:
 def helper_name() -> str:
     """Return a unique name for a lab helper machine (netns holder, relay) owned by this process."""
     return f"{HELPER_PREFIX}{os.getpid()}-{uuid.uuid4().hex[:8]}"
+
+
+def _discard(fd: int) -> None:
+    """Read a pipe to its end and throw everything away."""
+    with os.fdopen(fd, "rb") as pipe:
+        while pipe.read(65536):
+            pass
+
+
+def start_helper(argv: list[str], **kwargs: object) -> subprocess.Popen:
+    """
+    Start a helper machine that lives as long as a console, its stdout on a pipe drained here.
+
+    Classic sudo leaves the terminal to the console once its stdin is no terminal. sudo-rs -- the
+    default sudo of Ubuntu 25.10+ -- takes a command for foreground unless its STDOUT is a pipe or
+    a socket: with /dev/null there its relay read the student's terminal for the whole session and
+    gave every other key to a helper («docker images» typed as «dce imgs», 2026-12-23).
+    """
+    drain, sink = os.pipe()
+    try:
+        proc = subprocess.Popen(argv, stdout=sink, **kwargs)
+    except OSError:
+        os.close(drain)
+        raise
+    os.close(sink)
+    threading.Thread(target=_discard, args=(drain,), daemon=True, name="helper-output").start()
+    return proc
 
 
 def owner(name: str) -> int | None:
