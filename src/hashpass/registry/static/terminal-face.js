@@ -7,6 +7,14 @@
   const idle = eyes.textContent;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const livelyUntil = performance.now() + 30000;
+  const gestures = [
+    () => show('o   o  ', 350, () => show('  o   o', 400)),
+    () => show(' -   ^ ', 1200),
+    greet,
+    () => show(' O   O ', 1000, rest, 'o'),
+    () => show(' -   O ', 1000),
+    doubleBlink,
+  ];
   let timer;
 
   function canAnimate() {
@@ -18,8 +26,10 @@
     eyes.textContent = idle;
     mouth.textContent = '_';
     if (canAnimate()) {
-      const minPause = performance.now() < livelyUntil ? 4000 : 12000;
-      timer = setTimeout(animate, minPause * (1 + Math.random()));
+      const pause = performance.now() < livelyUntil
+        ? 4000 + Math.random() * 4000
+        : 7000 + Math.random() * 3000;
+      timer = setTimeout(animate, pause);
     }
   }
 
@@ -31,14 +41,13 @@
   }
 
   function animate() {
-    const choice = Math.random();
-    if (choice < 0.5) {
-      show('o   o  ', 350, () => show('  o   o', 400));
-    } else if (choice < 0.85) {
-      show(' -   ^ ', 1200);
-    } else {
-      greet();
-    }
+    const gesture = gestures[Math.floor(Math.random() * gestures.length)];
+    gesture();
+  }
+
+  function doubleBlink() {
+    const blinkAgain = () => show(' -   - ', 160);
+    show(' -   - ', 160, () => show(idle, 140, blinkAgain));
   }
 
   function greet() {
