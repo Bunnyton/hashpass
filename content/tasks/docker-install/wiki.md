@@ -1,10 +1,17 @@
 ---
 tags: docker, установка, linux, compose
 ---
-# Официальные инструкции по установке Docker Engine
+# Установка и проверка Docker
 
-В начале задания выбери дистрибутив по номеру. Страницы Docker Docs включены в образ в оригинале, на английском. Пробел листает страницу, клавиша q возвращает в список. Enter в списке открывает терминал задания.
+В обычном терминале хоста выполни по очереди:
 
-Команды установки выполняй на хосте. В разделе **После установки** описан доступ к Docker из обычной учётной записи. Когда Docker готов, выполни в задании `docker ps` и `docker compose ls`.
+```sh
+curl -fsSL https://get.docker.com | sudo sh
+sudo docker run --rm hello-world
+```
 
-Официальные страницы доступны и на сайте Docker. [Установка Docker Engine](https://docs.docker.com/engine/install/) · [После установки](https://docs.docker.com/engine/install/linux-postinstall/).
+Если Docker уже установлен, начни со второй команды. При первом запуске Docker скачает образ. Сообщение `Hello from Docker!` означает, что контейнер запустился.
+
+В задании выполни `docker ps` и `docker compose ls`. Если появится `permission denied`, открой `./docker-docs/guide` и выбери «После установки». Там описана настройка доступа для твоей учётной записи.
+
+[Установка Docker Engine](https://docs.docker.com/engine/install/) · [После установки](https://docs.docker.com/engine/install/linux-postinstall/).

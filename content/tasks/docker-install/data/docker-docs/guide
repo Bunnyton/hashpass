@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Browse the bundled Docker Docs from the lesson terminal."""
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+def _show_install_docs(directory: Path) -> None:
+    pages = sorted(directory.glob("*.md"))
+    pager = shutil.which("less") or shutil.which("more")
+    if not pages or not pager or not sys.stdin.isatty():
+        return
+    labels = {"binaries": "Установка из бинарных файлов", "linux-postinstall": "После установки"}
+    while True:
+        print("\nDocker Docs — выбери инструкцию для своего хоста")
+        for index, page in enumerate(pages, 1):
+            with page.open(encoding="utf-8") as source:
+                title = source.readline().strip().removeprefix("# Install Docker Engine on ")
+            print(f"{index}. {labels.get(page.stem, title)}")
+        print("Enter — перейти к проверке. В инструкции: пробел — дальше, q — назад.")
+        try:
+            choice = input("Выбор: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return
+        if not choice:
+            return
+        if choice in {str(n) for n in range(1, len(pages) + 1)}:
+            subprocess.run([pager, str(pages[int(choice) - 1])], check=False)
+        else:
+            print("Введи номер из списка.")
+
+
+if __name__ == "__main__":
+    _show_install_docs(Path(__file__).resolve().parent)

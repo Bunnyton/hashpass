@@ -1,9 +1,7 @@
 """Prepare the official Docker lessons for the local Docker Engine."""
 import json
 import os
-import shutil
 import subprocess
-import sys
 import tarfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,31 +20,6 @@ _LESSONS = frozenset({
     "compose-health", "compose-config", "compose-scale",
 })
 _ASSETS = "usr/local/share/hp-docker"
-
-
-def _show_install_docs(directory: Path) -> None:
-    pages = sorted(directory.glob("*.md"))
-    pager = shutil.which("less") or shutil.which("more")
-    if not pages or not pager or not sys.stdin.isatty():
-        return
-    labels = {"binaries": "Установка из бинарных файлов", "linux-postinstall": "После установки"}
-    while True:
-        print("\nDocker Docs — выбери инструкцию для своего хоста")
-        for index, page in enumerate(pages, 1):
-            with page.open(encoding="utf-8") as source:
-                title = source.readline().strip().removeprefix("# Install Docker Engine on ")
-            print(f"{index}. {labels.get(page.stem, title)}")
-        print("Enter — перейти к проверке. В инструкции: пробел — дальше, q — назад.")
-        try:
-            choice = input("Выбор: ").strip()
-        except (EOFError, KeyboardInterrupt):
-            return
-        if not choice:
-            return
-        if choice in {str(n) for n in range(1, len(pages) + 1)}:
-            subprocess.run([pager, str(pages[int(choice) - 1])], check=False)
-        else:
-            print("Введи номер из списка.")
 
 
 def is_docker_lesson(ref: str) -> bool:
@@ -96,7 +69,6 @@ class HostLesson:
 
     directory: Path
     env: dict[str, str]
-    install: bool = False
 
     @classmethod
     def open(cls, ref: str, rootfs: Path, directory: Path, store: ImageStore) -> "HostLesson | None":
@@ -114,12 +86,9 @@ class HostLesson:
         if os.geteuid() == 0:
             msg = "Запустите курс Docker от обычного пользователя хоста."
             raise RuntimeError(msg)
-        install = ref.partition(":")[0].rsplit("/", 1)[-1] == "docker-install"
-        return cls(directory, prepare_host_lesson(rootfs, directory, store.get(ref).layer), install)
+        return cls(directory, prepare_host_lesson(rootfs, directory, store.get(ref).layer))
 
     def console(self, port: int) -> None:
-        if self.install:
-            _show_install_docs(self.directory / "docker-docs")
         host_console.host_console(self.directory, port, env=self.env)
 
     def check(self, script: str) -> int:
