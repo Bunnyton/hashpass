@@ -2,13 +2,17 @@ image docker-intro:1
 from docker-install:1
 
 hidden hp
+
+settings
+  type-speed 2000
+
 read brief.md
 
 stage
   say "Запусти Maigret и открой его страницу в браузере своего компьютера."
   solve docker run -d --rm --name maigret-intro -p 127.0.0.1:5000:5000 soxoj/maigret:web
   check live [ "$(docker inspect -f '{{.State.Running}} {{.HostConfig.AutoRemove}} {{.Config.Image}}' maigret-intro)" = "true true soxoj/maigret:web" ] && docker port maigret-intro 5000/tcp | grep -Exq '127\.0\.0\.1:[0-9]+'
-  hint output "port is already allocated|address already in use" say "Порт занят. Замени первое 5000 на 5001 в команде запуска и открой http://127.0.0.1:5001."
+  hint output "port is already allocated|address already in use" say "Если адрес занят, повтори запуск с 127.0.0.1:5001:5000 и открой http://127.0.0.1:5001."
   hint output "is already in use by container" say "Проверь свой прежний запуск командой docker port maigret-intro. Адрес справа можно открыть в браузере."
 
 stage
