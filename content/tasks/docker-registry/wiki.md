@@ -43,7 +43,7 @@ Hub, оттуда приходят `alpine`, `redis`, `nginx`. Но реестр
 Официальный образ реестра — `registry:2`. Внутри он слушает порт 5000, работает как сервер —
 значит, в фоне и с проброшенным портом. Здесь он проброшен на порт 5050 машины:
 
-    $ docker run -d --name my-test-reg -p 5050:5000 registry:2
+    $ docker run -d --name my-test-reg -p 127.0.0.1:5050:5000 registry:2
     $ curl -s http://localhost:5050/v2/_catalog
     {"repositories":[]}
 
@@ -55,43 +55,35 @@ Hub, оттуда приходят `alpine`, `redis`, `nginx`. Но реестр
 `docker tag` даёт существующему образу ещё одно имя. Образ не копируется — у того же ID
 появляется ещё одна строка в списке:
 
-    $ docker tag busybox:1.36 localhost:5050/tools/busybox:1.36
+    $ docker tag busybox:latest localhost:5050/tools/busybox:1.0
     $ docker images --format '{{.Repository}}:{{.Tag}}  {{.ID}}' | grep busybox
-    busybox:1.36  b116e1550744
     busybox:latest  b116e1550744
-    localhost:5050/tools/busybox:1.36  b116e1550744
+    localhost:5050/tools/busybox:1.0  b116e1550744
 
 ## Отправить и проверить
 
-    $ docker push localhost:5050/tools/busybox:1.36
-    The push refers to repository [localhost:5050/tools/busybox]
-    97e4ece8f8a4: Preparing
-    97e4ece8f8a4: Pushed
-    1.36: digest: sha256:5b0745afdfec8efe7225bbe20cd87dc9139381e676400707ea979ec5406de3a8 size: 527
+    $ docker push localhost:5050/tools/busybox:1.0
     $ curl -s http://localhost:5050/v2/_catalog
     {"repositories":["tools/busybox"]}
     $ curl -s http://localhost:5050/v2/tools/busybox/tags/list
-    {"name":"tools/busybox","tags":["1.36"]}
+    {"name":"tools/busybox","tags":["1.0"]}
 
-**digest** — отпечаток содержимого (sha256). Метку можно перевесить на другой образ, digest —
-нет: `образ@sha256:…` всегда означает ровно эти байты.
+В выводе `docker push` есть **digest** — отпечаток содержимого (sha256). Метку можно
+перенести на другой образ. Имя вида `образ@sha256:…` указывает на конкретное содержимое.
 
-## Удалить у себя — скачать обратно
+## Снять локальный тег и вернуть его из реестра
 
-`docker rmi` снимает с образа одно имя; сам образ исчезает, когда снято последнее:
+`docker rmi` снимает указанное имя на твоей машине. После этой команды образ
+останется под именем `busybox:latest`, а в реестре сохранится метка `1.0`.
 
-    $ docker rmi localhost:5050/tools/busybox:1.36
-    Untagged: localhost:5050/tools/busybox:1.36
-    Untagged: localhost:5050/tools/busybox@sha256:5b0745afdfec…
+    $ docker rmi localhost:5050/tools/busybox:1.0
+    Untagged: localhost:5050/tools/busybox:1.0
 
-Образ, на котором есть контейнер (хоть остановленный), docker без `-f` не удалит — сначала
-убирают контейнер. Теперь запуск сам скачает образ из своего реестра:
+Команда `docker pull` обращается к реестру и восстанавливает адресный тег. Docker
+переиспользует слои, которые уже есть на машине. Теперь можно запустить контейнер по полному имени:
 
-    $ docker run --rm localhost:5050/tools/busybox:1.36 echo из реестра
-    Unable to find image 'localhost:5050/tools/busybox:1.36' locally
-    1.36: Pulling from tools/busybox
-    Digest: sha256:5b0745afdfec8efe7225bbe20cd87dc9139381e676400707ea979ec5406de3a8
-    Status: Downloaded newer image for localhost:5050/tools/busybox:1.36
+    $ docker pull localhost:5050/tools/busybox:1.0
+    $ docker run --rm localhost:5050/tools/busybox:1.0 echo из реестра
     из реестра
 
 ## HTTPS и пароль

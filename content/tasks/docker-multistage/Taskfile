@@ -7,7 +7,6 @@
 image docker-multistage:1
 from docker-compose:1
 
-# от docker-compose наследуются учебные образы; его магазин здесь не нужен
 run rm -rf /home/student/shop
 # data: data/recipes — генератор и Dockerfile руками; pages/*.txt — python-ом с random.seed(5)
 copy data/recipes /home/student/recipes
@@ -72,9 +71,10 @@ stage
   hint tries 5 say "Сайт в контейнере слушает 80-й порт. Как опубликовать его наружу, ты делал с вики."
 
 stage
-  say "Удали учебный контейнер hp-recipes"
-  solve docker rm -fv hp-recipes
-  check live ! docker container inspect hp-recipes >/dev/null 2>&1
-  on pass say "Контейнеры удалены, образы остались на машине для следующего запуска."
+  say "Удали учебный контейнер hp-recipes и собранный образ hp-course/site"
+  solve:
+    docker rm -fv hp-recipes
+    docker rmi hp-course/site
+  check live docker image ls -q >/dev/null && ! docker container inspect hp-recipes >/dev/null 2>&1 && ! docker image inspect hp-course/site >/dev/null 2>&1
 
 exec finale

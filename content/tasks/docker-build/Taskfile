@@ -37,7 +37,7 @@ stage
   accept output "Hello, world"
   neutral ls cat pwd cd
   on pass say "Контейнер выполнил CMD из Dockerfile — то, что образ делает, когда его просто запускают по имени."
-  hint tries 5 say "Запускают образ так же, как alpine и wiki, — по имени."
+  hint tries 5 say "Запускают образ так же, как alpine и hp-course/wiki, — по имени."
 
 stage
   say "Пусть сам образ hp-course/greeter здоровается не с миром, а с hashpass — по обычному docker run hp-course/greeter"
@@ -54,5 +54,11 @@ stage
   hint output "executable file not found" say "После имени образа docker ждёт команду — её он выполнит вместо CMD. Программы hashpass в контейнере нет. С кем здороваться, решает greet.sh внутри образа."
   hint output "Hello, hashpass" say "Так ты подменил команду на один запуск, а сам образ по-прежнему здоровается с миром — проверь: docker run hp-course/greeter. Меняй программу, из которой собран образ."
   hint tries 5 say "Кто именно здоровается — написано в greet.sh."
+
+stage
+  say "Удали учебный образ hp-course/greeter"
+  solve docker rmi hp-course/greeter
+  check live docker image ls -q >/dev/null && ! docker image inspect hp-course/greeter >/dev/null 2>&1
+  hint output "conflict" say "У образа мог остаться остановленный контейнер. docker ps -a --filter ancestor=hp-course/greeter покажет его имя. Сначала удали свой учебный контейнер через docker rm."
 
 exec finale

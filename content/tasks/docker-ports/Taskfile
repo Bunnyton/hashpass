@@ -1,16 +1,12 @@
-# docker-ports — проброс портов глубже: старая вики на 8080 и новая (wiki:new) на 8070 — обе
+# docker-ports — проброс портов глубже: старая вики на 8080 и новая (hp-course/wiki:new) на 8070 — обе
 # внутри слушают 80 (доза ports.md на «port is already allocated») → новая только для этой
 # машины: -p 127.0.0.1:8070:80 (доза listen.md при входе) → ещё одна копия старой на порту,
-# который выбрал сам docker (-P), номер виден в docker ps / docker port. Продолжает docker-web: оттуда образ wiki.
+# который выбрал сам docker (-P), номер виден в docker ps / docker port. Продолжает docker-web: оттуда исходники hp-course/wiki.
 
 image docker-ports:1
 from docker-web:1
 
-# data: образ wiki:new с машины автора:
-#   cd data/wiki-new-src && docker build -t wiki:new . && docker save wiki:new | gzip -9 > ../wiki-new.tar.gz
-copy data/wiki-new.tar.gz /usr/local/share/hp-docker/images/wiki-new.tar.gz
-copy data/arm64 /var/tmp/hp-arm-images
-run if [ "$(dpkg --print-architecture)" = arm64 ]; then cp /var/tmp/hp-arm-images/*.tar.gz /usr/local/share/hp-docker/images/; fi && rm -rf /var/tmp/hp-arm-images
+copy data/wiki-new-src /usr/local/share/hp-docker/build/wiki-new
 
 hidden hp
 
@@ -21,10 +17,10 @@ say "Отдел готовит новую вики. Старая должна р
 read brief.md
 
 stage
-  say "Запусти в фоне старую вики — образ wiki — и новую из образа wiki:new на двух разных свободных портах машины, например 8080 и 8070. Назови контейнеры hp-wiki-old и hp-wiki-new"
+  say "Запусти в фоне старую вики — образ hp-course/wiki — и новую из образа hp-course/wiki:new на двух разных свободных портах машины, например 8080 и 8070. Назови контейнеры hp-wiki-old и hp-wiki-new"
   solve:
-    docker run -d --name hp-wiki-old -p 8080:80 wiki
-    docker run -d --name hp-wiki-new -p 8070:80 wiki:new
+    docker run -d --name hp-wiki-old -p 8080:80 hp-course/wiki
+    docker run -d --name hp-wiki-new -p 8070:80 hp-course/wiki:new
   check live old=$(docker port hp-wiki-old 80/tcp | head -1) && new=$(docker port hp-wiki-new 80/tcp | head -1) && [ -n "$old" ] && [ -n "$new" ] && [ "${old##*:}" != "${new##*:}" ] && curl -fs "http://127.0.0.1:${old##*:}/" | grep -q "Вики отдела эксплуатации" && curl -fs "http://127.0.0.1:${new##*:}/" | grep -q "Вики 2.0"
   neutral ls cat pwd cd
   on pass say "Обе внутри слушают свой порт 80 — и не мешают друг другу: у каждого контейнера своя сеть. Делить приходится только порты машины."
@@ -36,7 +32,7 @@ stage
   say "Новая вики — черновик. Перезапусти её так, чтобы она отвечала только с этой машины, а из сети — нет"
   solve:
     docker rm -f hp-wiki-new
-    docker run -d --name hp-wiki-new -p 127.0.0.1:8070:80 wiki:new
+    docker run -d --name hp-wiki-new -p 127.0.0.1:8070:80 hp-course/wiki:new
   check live addr=$(docker port hp-wiki-new 80/tcp) && [ -n "$addr" ] && ! printf '%s\n' "$addr" | grep -Evq '^127\.0\.0\.1:[0-9]+$' && curl -fs "http://$addr/" | grep -q "Вики 2.0"
   neutral ls cat pwd cd
   on enter read listen.md
@@ -47,8 +43,8 @@ stage
 stage
   say "Запусти ещё одну копию старой вики под именем hp-wiki-auto, не выбирая порт: пусть свободный выберет сам docker. Узнай, какой он выбрал"
   solve:
-    docker run -d --name hp-wiki-auto -P wiki
-    docker ps --filter ancestor=wiki
+    docker run -d --name hp-wiki-auto -P hp-course/wiki
+    docker ps --filter ancestor=hp-course/wiki
     docker port hp-wiki-auto 80/tcp
   accept output "([0-9.]+|\[::\]):[0-9]+"
   check live [ "$(docker inspect -f '{{.HostConfig.PublishAllPorts}}' hp-wiki-auto)" = true ] && for p in $(docker port hp-wiki-auto 80/tcp | sed 's/.*://'); do curl -fs "http://127.0.0.1:$p/" | grep -q "Вики отдела эксплуатации" && exit 0; done; exit 1
@@ -58,9 +54,11 @@ stage
   hint tries 10 say "Куда проброшен порт конкретного контейнера, отвечает docker port <контейнер>."
 
 stage
-  say "Удали учебные контейнеры hp-wiki-old, hp-wiki-new, hp-wiki-auto"
-  solve docker rm -fv hp-wiki-old hp-wiki-new hp-wiki-auto
-  check live ! docker container inspect hp-wiki-old >/dev/null 2>&1 && ! docker container inspect hp-wiki-new >/dev/null 2>&1 && ! docker container inspect hp-wiki-auto >/dev/null 2>&1
-  on pass say "Контейнеры удалены, образы остались на машине для следующего запуска."
+  say "Удали контейнеры hp-wiki-old, hp-wiki-new, hp-wiki-auto и сними тег hp-course/wiki:new командой docker rmi"
+  solve:
+    docker rm -fv hp-wiki-old hp-wiki-new hp-wiki-auto
+    docker rmi hp-course/wiki:new
+  check live docker image ls -q >/dev/null && ! docker container inspect hp-wiki-old >/dev/null 2>&1 && ! docker container inspect hp-wiki-new >/dev/null 2>&1 && ! docker container inspect hp-wiki-auto >/dev/null 2>&1 && ! docker image inspect hp-course/wiki:new >/dev/null 2>&1
+  on pass say "Образ hp-course/wiki:latest остался для следующих заданий."
 
 exec finale

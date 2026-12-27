@@ -23,7 +23,7 @@ stage
   say "Опиши склад и витрину в ./shop/compose.yaml и подними их одной командой — витрина должна открываться в браузере"
   solve:
     cd "$HP_WORKDIR/shop"
-    printf '%s\n' 'services:' '  stock:' '    image: stock' '  shopfront:' '    image: shopfront' '    ports:' '      - "8080:80"' > compose.yaml
+    printf '%s\n' 'services:' '  stock:' '    image: hp-course/stock' '  shopfront:' '    image: hp-course/shopfront' '    ports:' '      - "8080:80"' > compose.yaml
     docker compose up -d
   check live docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter label=com.docker.compose.service=shopfront | while read c; do docker port "$c" 80/tcp; done | sed 's/.*://' | { while read p; do for delay in 0 1 1 1; do sleep "$delay"; curl -fs "http://127.0.0.1:$p/" | grep -q "шт\." && exit 0; done; done; exit 1; }
   neutral ls cat pwd cd vim vi nano
@@ -38,7 +38,7 @@ stage
   say "Свежие остатки — в ./shop/stock/stock.txt. Подключи этот каталог складу, чтобы витрина показывала их"
   solve:
     cd "$HP_WORKDIR/shop"
-    printf '%s\n' 'services:' '  stock:' '    image: stock' '    volumes:' '      - ./stock:/www' '  shopfront:' '    image: shopfront' '    ports:' '      - "8080:80"' > compose.yaml
+    printf '%s\n' 'services:' '  stock:' '    image: hp-course/stock' '    volumes:' '      - ./stock:/www' '  shopfront:' '    image: hp-course/shopfront' '    ports:' '      - "8080:80"' > compose.yaml
     docker compose up -d
   check live docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter label=com.docker.compose.service=shopfront | while read c; do docker port "$c" 80/tcp; done | sed 's/.*://' | { while read p; do for delay in 0 1 1 1; do sleep "$delay"; curl -fs "http://127.0.0.1:$p/" | grep -q "100 шт\." && exit 0; done; done; exit 1; }
   neutral ls cat pwd cd vim vi nano

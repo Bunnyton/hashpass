@@ -5,14 +5,9 @@
 image docker-debug:1
 from docker-layers:1
 
-# от docker-layers наследуются учебные образы; его лавка здесь не нужна
 run rm -rf /home/student/shop
-# data: data/billing.tar.gz — образ с машины автора:
-#   cd data/billing-src && docker build -t billing . && docker save billing:latest | gzip -9 > ../billing.tar.gz
-#   (report.csv — python-ом с random.seed(11))
-copy data/billing.tar.gz /usr/local/share/hp-docker/images/billing.tar.gz
-copy data/arm64 /var/tmp/hp-arm-images
-run if [ "$(dpkg --print-architecture)" = arm64 ]; then cp /var/tmp/hp-arm-images/*.tar.gz /usr/local/share/hp-docker/images/; fi && rm -rf /var/tmp/hp-arm-images
+# report.csv создан с random.seed(11).
+copy data/billing-src /usr/local/share/hp-docker/build/billing
 # data: data/billing — руками
 copy data/billing /home/student/billing
 run chown -R student:student /home/student/billing
@@ -26,9 +21,9 @@ say "Ночью коллега выкатил новый сервис расчё
 read brief.md
 
 stage
-  say "Запусти образ billing в фоне под именем hp-billing без настроек. Узнай по журналу, почему контейнер остановился"
+  say "Запусти образ hp-course/billing в фоне под именем hp-billing без настроек. Узнай по журналу, почему контейнер остановился"
   solve:
-    docker run -d --name hp-billing billing
+    docker run -d --name hp-billing hp-course/billing
     docker logs hp-billing
   accept cmd "docker logs" ok
   accept cmd "docker container logs" ok
@@ -42,7 +37,7 @@ stage
   say "Запусти billing заново — с адресом базы из ./billing/.env, под тем же именем hp-billing"
   solve:
     docker rm -f hp-billing
-    docker run -d --name hp-billing --env-file "$HP_WORKDIR/billing/.env" billing
+    docker run -d --name hp-billing --env-file "$HP_WORKDIR/billing/.env" hp-course/billing
   check live [ "$(docker inspect -f '{{.State.Running}}' hp-billing)" = true ] && docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' hp-billing | grep -qx 'DB_URL=postgres://billing@db.pelmen.local:5432/orders'
   neutral ls cat pwd cd
   on enter read env.md
@@ -65,9 +60,10 @@ stage
   hint tries 5 say "Отчёт лежит внутри контейнера. Какой командой можно его оттуда показать — так же, как cat показывает файл здесь?"
 
 stage
-  say "Удали учебный контейнер hp-billing"
-  solve docker rm -fv hp-billing
-  check live ! docker container inspect hp-billing >/dev/null 2>&1
-  on pass say "Контейнеры удалены, образы остались на машине для следующего запуска."
+  say "Удали учебный контейнер hp-billing и образ hp-course/billing"
+  solve:
+    docker rm -fv hp-billing
+    docker rmi hp-course/billing
+  check live docker image ls -q >/dev/null && ! docker container inspect hp-billing >/dev/null 2>&1 && ! docker image inspect hp-course/billing >/dev/null 2>&1
 
 exec finale

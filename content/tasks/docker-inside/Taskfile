@@ -2,12 +2,10 @@
 # (uname -r) → контейнер nap со sleep 1000 в фоне виден среди процессов машины (когда он найден —
 # доза namespaces.md: как процесс машины оказывается в своём мире) → тот же процесс внутри
 # контейнера — PID 1.
-# Продолжает docker-multistage: оттуда учебные образы.
 
 image docker-inside:1
 from docker-multistage:1
 
-# от docker-multistage наследуются учебные образы; его сайт здесь не нужен
 run rm -rf /home/student/recipes
 
 hidden hp

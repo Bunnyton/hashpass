@@ -2,21 +2,28 @@
 image docker-run:1
 from docker-install:1
 
-copy data/docker/images /usr/local/share/hp-docker/images
-copy data/arm64 /var/tmp/hp-arm-images
-run if [ "$(dpkg --print-architecture)" = arm64 ]; then cp /var/tmp/hp-arm-images/*.tar.gz /usr/local/share/hp-docker/images/; fi && rm -rf /var/tmp/hp-arm-images
-
 hidden hp
 
 settings
   pager on
 
-say "Docker запускает программы в контейнерах: своя система, свои файлы — и поднимается за секунду."
-read theory.md
 read brief.md
 
 stage
+  say "Подготовь образы для курса и покажи локальный список"
+  solve:
+    docker pull alpine
+    docker pull busybox
+    docker pull registry:2
+    docker pull redis:7-alpine
+    docker image ls
+  accept cmd "docker image ls" ok
+  accept cmd "docker images" ok
+  check live docker image inspect alpine busybox registry:2 redis:7-alpine >/dev/null
+
+stage
   say "Узнай, какая система стоит внутри контейнера из образа alpine. Дай контейнеру имя hp-alpine"
+  on enter read theory.md
   solve docker run --name hp-alpine alpine cat /etc/os-release
   accept cmd "docker run" ok
   accept output "Alpine Linux"

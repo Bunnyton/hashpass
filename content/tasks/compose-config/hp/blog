@@ -13,7 +13,7 @@ env_ok() {
     grep -q 8087 "$dir/.env" && grep -q 'Блог Пельменя' "$dir/.env"
 }
 case "$1" in
-built)  page 8086 | grep -q 'Записки повара' ;;
+built)  [ "$(docker inspect -f '{{.Image}}' "$c")" = "$(docker image inspect -f '{{.Id}}' hp-course/blog)" ] && page 8086 | grep -q 'Записки повара' ;;
 env)    env_ok ;;
 secret) docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" | grep -qx 'ADMIN_PASSWORD=Varenik-42' &&
         ! grep -q Varenik "$dir/compose.yaml" "$dir/.env" && page 8087 | grep -q 'Админка: включена' && env_ok ;;

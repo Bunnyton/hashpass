@@ -1,24 +1,19 @@
-# docker-registry — свой реестр образов: registry:2 на порту 5000 → образ stock отправлен в него
+# docker-registry — свой реестр образов: registry:2 на порту 5000 → образ hp-course/stock отправлен в него
 # с меткой 1.0 (имя с адресом реестра; доза registry.md, когда docker полез на docker.io) →
-# у себя stock удалён, склад запускается прямо из реестра. Так доставляют образ на сервер:
-# собрали — отправили — сервер забрал. Продолжает docker-multistage: оттуда учебные образы.
+# адресный тег удалён локально, восстановлен через pull и использован для запуска склада.
+# Локальный hp-course/stock:latest нужен в следующих заданиях.
 
 image docker-registry:1
 from docker-multistage:1
 
-# от docker-multistage наследуются учебные образы; его сайт здесь не нужен
 run rm -rf /home/student/recipes
-# data: образ registry:2 с машины автора: docker save registry:2 | gzip -9 > data/registry.tar.gz
-copy data/registry.tar.gz /usr/local/share/hp-docker/images/registry.tar.gz
-copy data/arm64 /var/tmp/hp-arm-images
-run if [ "$(dpkg --print-architecture)" = arm64 ]; then cp /var/tmp/hp-arm-images/*.tar.gz /usr/local/share/hp-docker/images/; fi && rm -rf /var/tmp/hp-arm-images
 
 hidden hp
 
 settings
   pager on
 
-say "Новый склад «Пельменя» собран в образ stock. Команда хочет хранить свои образы у себя. Значит, будет свой Docker Hub."
+say "Новый склад «Пельменя» собран в образ hp-course/stock. Команда хочет хранить свои образы у себя. Значит, будет свой Docker Hub."
 read brief.md
 
 stage
@@ -31,9 +26,9 @@ stage
   hint tries 5 say "Реестр внутри контейнера слушает порт 5000. Как пробросить порт наружу — ты знаешь."
 
 stage
-  say "Отправь в свой реестр образ stock в репозиторий hp-course/stock с меткой 1.0"
+  say "Отправь в свой реестр образ hp-course/stock в репозиторий hp-course/stock с меткой 1.0"
   solve:
-    docker tag stock localhost:5000/hp-course/stock:1.0
+    docker tag hp-course/stock localhost:5000/hp-course/stock:1.0
     docker push localhost:5000/hp-course/stock:1.0
   check live curl -fs http://127.0.0.1:5000/v2/hp-course/stock/tags/list | grep -q '"1.0"'
   neutral ls cat pwd cd
@@ -43,24 +38,35 @@ stage
   hint tries 5 say "Что docker images показывает в колонках REPOSITORY и TAG? Куда, по имени, docker будет отправлять образ?"
 
 stage
-  say "Удали у себя образ stock — все его имена — и запусти склад под именем hp-registry-stock в фоне прямо из своего реестра"
-  solve:
-    docker rmi stock localhost:5000/hp-course/stock:1.0
-    docker run -d --name hp-registry-stock localhost:5000/hp-course/stock:1.0
+  say "Сними локальный тег localhost:5000/hp-course/stock:1.0. Сохрани hp-course/stock:latest для следующих заданий"
   on enter read rmi.md
-  check live ! docker image inspect stock >/dev/null 2>&1 && [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' hp-registry-stock)" = 'true localhost:5000/hp-course/stock:1.0' ]
+  solve docker rmi localhost:5000/hp-course/stock:1.0
+  check live docker image inspect hp-course/stock:latest >/dev/null 2>&1 && ! docker image inspect localhost:5000/hp-course/stock:1.0 >/dev/null 2>&1
   neutral ls cat pwd cd
-  on pass say "Образ скачался из твоего реестра. Так и выкатывают: сборка отправляет образ в реестр, сервер делает docker pull — и никто не копирует файлы руками."
-  hint output "image is being used" say "Образ ещё нужен какому-то контейнеру. docker ps -a — кто его держит?"
-  hint output "Unable to find image" say "Имя образа включает адрес реестра — без него docker ищет на docker.io."
-  hint tries 5 say "Что осталось в docker images? У одного образа может быть несколько имён — удалить нужно все."
+  on pass say "Локально остался hp-course/stock:latest. В реестре версия 1.0 по-прежнему доступна."
 
 stage
-  say "Удали учебные контейнеры hp-registry, hp-registry-stock и локальную копию образа из реестра"
+  say "Верни тег localhost:5000/hp-course/stock:1.0 на машину командой docker pull"
+  solve docker pull localhost:5000/hp-course/stock:1.0
+  accept cmd "docker pull localhost:5000/hp-course/stock:1.0" ok
+  accept cmd "docker image pull localhost:5000/hp-course/stock:1.0" ok
+  check live docker image inspect hp-course/stock:latest localhost:5000/hp-course/stock:1.0 >/dev/null
+  neutral ls cat pwd cd
+  hint output "pull access denied" say "С какого реестра Docker пытается скачать образ? Проверь адрес и репозиторий в имени."
+  on pass say "Docker получил тег из твоего реестра. Слои hp-course/stock уже есть на машине, поэтому скачивать их повторно не пришлось."
+
+stage
+  say "Запусти склад в фоне из localhost:5000/hp-course/stock:1.0. Дай контейнеру имя hp-registry-stock"
+  solve docker run -d --name hp-registry-stock localhost:5000/hp-course/stock:1.0
+  check live [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' hp-registry-stock)" = 'true localhost:5000/hp-course/stock:1.0' ]
+  neutral ls cat pwd cd
+
+stage
+  say "Удали учебные контейнеры hp-registry, hp-registry-stock и локальный тег localhost:5000/hp-course/stock:1.0. Сохрани hp-course/stock:latest"
   solve:
     docker rm -fv hp-registry hp-registry-stock
     docker rmi localhost:5000/hp-course/stock:1.0
-  check live ! docker container inspect hp-registry >/dev/null 2>&1 && ! docker container inspect hp-registry-stock >/dev/null 2>&1 && ! docker image inspect localhost:5000/hp-course/stock:1.0 >/dev/null 2>&1
+  check live docker image inspect hp-course/stock:latest >/dev/null 2>&1 && ! docker container inspect hp-registry >/dev/null 2>&1 && ! docker container inspect hp-registry-stock >/dev/null 2>&1 && ! docker image inspect localhost:5000/hp-course/stock:1.0 >/dev/null 2>&1
   on pass say "Учебный реестр остановлен, его порт снова свободен."
 
 exec finale

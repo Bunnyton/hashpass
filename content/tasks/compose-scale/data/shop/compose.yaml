@@ -1,9 +1,9 @@
 services:
   stock:
-    image: stock
+    image: hp-course/stock
     networks: [public]
   shopfront:
-    image: shopfront
+    image: hp-course/shopfront
     networks: [public]
     ports:
       - "8081:80"

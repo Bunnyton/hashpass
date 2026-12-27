@@ -1,5 +1,7 @@
 """The Docker course operates on the student's host alongside existing projects."""
 import re
+import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -46,3 +48,47 @@ def test_host_course_accepts_normal_foreground_docker_commands():
     for lesson in LESSONS:
         for stage in parse_task(lesson).stages:
             assert not any(rule.base in ("docker", "docker-compose") for rule in stage.blocks)
+
+
+LAST_USE = {
+    "docker-ports": ["hp-course/wiki:new"],
+    "docker-db": ["hp-course/redis"],
+    "docker-build": ["hp-course/greeter"],
+    "docker-layers": ["hp-course/shop", "hp-course/wiki"],
+    "docker-debug": ["hp-course/billing"],
+    "docker-multistage": ["hp-course/site"],
+    "docker-registry": ["localhost:5000/hp-course/stock:1.0"],
+    "docker-limits": ["hp-course/thumbs", "hp-course/cruncher"],
+    "docker-caps": ["hp-course/pinger", "hp-course/files"],
+    "compose-health": ["hp-course/orders-db", "hp-course/orders-app"],
+    "compose-config": ["hp-course/blog"],
+    "compose-scale": ["hp-course/stock", "hp-course/shopfront"],
+}
+
+
+@pytest.mark.parametrize("lesson", LESSONS, ids=lambda path: path.name)
+def test_final_image_cleanup_matches_last_use(lesson):
+    stages = parse_task(lesson).stages
+    expected = LAST_USE.get(lesson.name, [])
+    for i, stage in enumerate(stages):
+        removed = [tag for line in stage.solve if line.startswith("docker rmi ")
+                   for tag in shlex.split(line)[2:]]
+        if i == len(stages) - 1:
+            assert sorted(removed) == sorted(expected)
+        elif removed:
+            assert lesson.name == "docker-registry" and removed == expected
+
+    # Containers are gone. Only the original stock tag survives the registry lesson.
+    if expected:
+        docker = (
+            'docker() { [ "$1 $2" = "image ls" ] && return 0; [ "$1 $2" = "image inspect" ] && '
+            '{ [ "$3" = "$remaining" ] || [ "$3" = "$keep" ]; }; }\n'
+        )
+        keep = "hp-course/stock:latest" if lesson.name == "docker-registry" else ""
+        for remaining in ["", *expected]:
+            rc = subprocess.run(["sh", "-c", docker + stages[-1].check_live],
+                                env={"keep": keep, "remaining": remaining}, check=False).returncode
+            assert (rc == 0) == (remaining == ""), remaining
+
+        offline = "docker() { return 1; }\n" + stages[-1].check_live
+        assert subprocess.run(["sh", "-c", offline], check=False).returncode != 0

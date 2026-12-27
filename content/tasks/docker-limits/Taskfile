@@ -1,20 +1,14 @@
 # docker-limits — cgroups: сервис превью thumbs копит фото в памяти (до 128 МБ данных) →
 # запустить с лимитом 64 МБ → он падает, ядро убило его за лимит: код 137 (доза oom.md на
 # «137») — виден в docker ps -a / docker inspect → cruncher грузит ядро на 100 % — запустить с лимитом в половину
-# ядра (доза cpu.md при входе) и посмотреть docker stats. Продолжает docker-multistage: оттуда учебные образы.
+# ядра (доза cpu.md при входе) и посмотреть docker stats.
 
 image docker-limits:1
 from docker-multistage:1
 
-# от docker-multistage наследуются учебные образы; его сайт здесь не нужен
 run rm -rf /home/student/recipes
-# data: образы с машины автора:
-#   cd data/thumbs-src && docker build -t thumbs . && docker save thumbs:latest | gzip -9 > ../thumbs.tar.gz
-#   cd data/cruncher-src && docker build -t cruncher . && docker save cruncher:latest | gzip -9 > ../cruncher.tar.gz
-copy data/thumbs.tar.gz /usr/local/share/hp-docker/images/thumbs.tar.gz
-copy data/cruncher.tar.gz /usr/local/share/hp-docker/images/cruncher.tar.gz
-copy data/arm64 /var/tmp/hp-arm-images
-run if [ "$(dpkg --print-architecture)" = arm64 ]; then cp /var/tmp/hp-arm-images/*.tar.gz /usr/local/share/hp-docker/images/; fi && rm -rf /var/tmp/hp-arm-images
+copy data/thumbs-src /usr/local/share/hp-docker/build/thumbs
+copy data/cruncher-src /usr/local/share/hp-docker/build/cruncher
 
 hidden hp
 
@@ -25,8 +19,8 @@ say "Сервер «Пельменя» по ночам встаёт колом: 
 read brief.md
 
 stage
-  say "Запусти сервис превью — образ thumbs — в фоне под именем hp-thumbs так, чтобы он не мог занять больше 64 МБ памяти"
-  solve docker run -d --name hp-thumbs --memory 64m thumbs
+  say "Запусти сервис превью — образ hp-course/thumbs — в фоне под именем hp-thumbs так, чтобы он не мог занять больше 64 МБ памяти"
+  solve docker run -d --name hp-thumbs --memory 64m hp-course/thumbs
   check live [ "$(docker inspect -f '{{.HostConfig.Memory}}' hp-thumbs 2>/dev/null)" = 67108864 ]
   neutral ls cat pwd cd
   on pass say "Лимит записан ядру: в /sys/fs/cgroup/memory.max внутри контейнера теперь 67108864. Посмотри, что thumbs пишет в журнал, — он копит фото."
@@ -49,9 +43,9 @@ stage
   hint tries 5 say "Код завершения видно в docker ps -a, в колонке STATUS."
 
 stage
-  say "Сервис cruncher съедает ядро процессора целиком. Запусти его в фоне под именем hp-cruncher, не больше чем на половину ядра, и посмотри его нагрузку в docker stats"
+  say "Сервис cruncher съедает ядро процессора целиком. Запусти образ hp-course/cruncher в фоне под именем hp-cruncher, не больше чем на половину ядра, и посмотри его нагрузку в docker stats"
   solve:
-    docker run -d --name hp-cruncher --cpus 0.5 cruncher
+    docker run -d --name hp-cruncher --cpus 0.5 hp-course/cruncher
     docker stats --no-stream hp-cruncher
   accept cmd "docker stats"
   check live [ "$(docker inspect -f '{{.HostConfig.NanoCpus}}' hp-cruncher 2>/dev/null)" = 500000000 ]
@@ -62,9 +56,10 @@ stage
   hint tries 5 say "Что пишет docker run --help про cpus?"
 
 stage
-  say "Удали учебные контейнеры hp-thumbs, hp-cruncher"
-  solve docker rm -fv hp-thumbs hp-cruncher
-  check live ! docker container inspect hp-thumbs >/dev/null 2>&1 && ! docker container inspect hp-cruncher >/dev/null 2>&1
-  on pass say "Контейнеры удалены, образы остались на машине."
+  say "Удали контейнеры hp-thumbs и hp-cruncher, затем образы hp-course/thumbs и hp-course/cruncher"
+  solve:
+    docker rm -fv hp-thumbs hp-cruncher
+    docker rmi hp-course/thumbs hp-course/cruncher
+  check live docker image ls -q >/dev/null && ! docker container inspect hp-thumbs >/dev/null 2>&1 && ! docker container inspect hp-cruncher >/dev/null 2>&1 && ! docker image inspect hp-course/thumbs >/dev/null 2>&1 && ! docker image inspect hp-course/cruncher >/dev/null 2>&1
 
 exec finale

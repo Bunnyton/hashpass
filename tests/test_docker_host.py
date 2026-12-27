@@ -86,7 +86,7 @@ def test_cli_web_run_never_executes_an_older_offline_grader(tmp_path, monkeypatc
         _run_pool_task(cli.Home(tmp_path), "http://pool", "student", "token", "1", _default_io())
 
 
-def test_host_preparation_rejects_an_incompatible_socket_before_loading_images(tmp_path, monkeypatch):
+def test_host_preparation_rejects_an_incompatible_socket(tmp_path, monkeypatch):
     from hashpass.host_docker import prepare_host_lesson  # noqa: PLC0415
 
     root = tmp_path / "image"
@@ -99,7 +99,7 @@ def test_host_preparation_rejects_an_incompatible_socket_before_loading_images(t
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + ":/usr/bin:/bin")
     with pytest.raises(RuntimeError, match="Docker Engine"):
-        prepare_host_lesson(root, tmp_path / "lesson", root)
+        prepare_host_lesson(root, tmp_path / "lesson", "docker-multistage")
 
 
 def test_foreign_pool_cannot_enable_host_mode_using_the_official_name(tmp_path):
@@ -142,31 +142,46 @@ def test_host_lesson_uses_only_the_grader_verified_for_its_image(tmp_path, monke
         HostLesson.open(ref, root, tmp_path / "another-lesson", store)
 
 
-@pytest.mark.parametrize("name", ["busybox", "alpine"])
-def test_course_reuses_installed_native_base_without_overwriting_its_tag(tmp_path, name):
-    from hashpass.host_docker import _install_image  # noqa: PLC0415
-
-    archive = tmp_path / f"{name}.tar.gz"
-    docker = tmp_path / "docker"
-    docker.write_text(
-        '#!/bin/sh\n'
-        'if [ "$2" = inspect ]; then exit 0; fi\n'
-        'exit 1\n'
-    )
-    docker.chmod(0o755)
-    _install_image(archive, {"PATH": str(tmp_path)}, "amd64")
-
-
-def test_later_lesson_does_not_prepare_its_parents_images(tmp_path, monkeypatch):
+@pytest.mark.parametrize("case", [
+    ("docker-multistage", "", ["docker pull busybox"]),
+    ("docker-multistage", "busybox", []),
+    ("docker-ports", "hp-course/wiki busybox", ["docker build -t hp-course/wiki:new course-images/wiki-new"]),
+    ("docker-db", "", ["docker pull redis:7-alpine", "docker build -t hp-course/redis course-images/redis"]),
+    ("compose-scale", "hp-course/stock hp-course/shopfront", []),
+    ("docker-debug", "", ["docker load -i course-images/billing.tar.gz"]),
+    ("docker-run", "", []),
+])
+def test_host_preflight_only_offers_missing_lesson_images(tmp_path, monkeypatch, case):
     from hashpass.host_docker import prepare_host_lesson  # noqa: PLC0415
 
+    lesson, installed, expected = case
     root = tmp_path / "root"
     (root / "home/student").mkdir(parents=True)
-    inherited = root / "usr/local/share/hp-docker/images"
-    inherited.mkdir(parents=True)
-    (inherited / "busybox.tar.gz").touch()
-    layer = tmp_path / "multistage"
-    layer.mkdir()
-    monkeypatch.setenv("PATH", str(tmp_path))
-    (tmp_path / "rsync").symlink_to("/usr/bin/rsync")
-    prepare_host_lesson(root, tmp_path / "lesson", layer)
+    assets = root / "usr/local/share/hp-docker/build"
+    for name in ("wiki", "wiki-new", "redis", "stock", "shopfront"):
+        (assets / name).mkdir(parents=True)
+        (assets / name / "Dockerfile").write_text("FROM busybox")
+    legacy = root / "usr/local/share/hp-docker/images"
+    legacy.mkdir()
+    (legacy / "billing.tar.gz").write_bytes(b"fixture")
+    docker = tmp_path / "docker"
+    docker.write_text(
+        '#!/bin/sh\ncase "$1 $2" in\n'
+        '  "version --format") echo Engine;;\n'
+        '  "image inspect") case " $INSTALLED " in *" $3 "*) exit 0;; *) exit 1;; esac;;\n'
+        '  *) touch "$UNEXPECTED"; exit 1;;\nesac\n'
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + ":/usr/bin:/bin")
+    monkeypatch.setenv("INSTALLED", installed)
+    monkeypatch.setenv("UNEXPECTED", str(tmp_path / "unexpected"))
+    work = tmp_path / "lesson"
+    env = prepare_host_lesson(root, work, lesson)
+    message = env.get("HP_IMAGE_HINT", "")
+    assert message.splitlines()[1:] == expected
+    for cmd in expected:
+        if cmd.startswith("docker build"):
+            assert (work / cmd.split()[-1] / "Dockerfile").is_file()
+        elif cmd.startswith("docker load"):
+            assert (work / cmd.split()[-1]).read_bytes() == b"fixture"
+    assert not (tmp_path / "unexpected").exists()

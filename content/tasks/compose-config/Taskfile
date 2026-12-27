@@ -1,13 +1,11 @@
-# compose-config — настройка через compose: образа blog нет — compose собирает его сам (build:,
+# compose-config — настройка через compose: образа hp-course/blog нет — compose собирает его сам (build:,
 # доза build.md, когда compose полез за образом в реестр) → заголовок и порт из .env через
 # ${…} (доза env.md при входе) → пароль админки из secret.env через env_file, не переписывая
 # его в compose.yaml (доза envfile.md при входе).
-# Продолжает docker-multistage: оттуда учебные образы.
 
 image compose-config:1
 from docker-multistage:1
 
-# от docker-multistage наследуются учебные образы; его сайт здесь не нужен
 run rm -rf /home/student/recipes
 # data: data/blog — руками
 copy data/blog /home/student/blog
@@ -23,18 +21,18 @@ say "Повар «Пельменя» завёл блог. В ./blog — Dockerfi
 read brief.md
 
 stage
-  say "Подними блог из ./blog на http://localhost:8086. Образа blog нигде нет — пусть compose соберёт его сам из Dockerfile рядом"
+  say "Подними блог из ./blog на http://localhost:8086. Сохрани имя образа hp-course/blog и собери его через compose из Dockerfile рядом"
   solve:
     cd "$HP_WORKDIR/blog"
-    sed -i 's/^    image: blog$/    build: ./' compose.yaml
-    docker compose up -d
+    sed -i 's|^    image: hp-course/blog$|&\n    build: .|' compose.yaml
+    docker compose up -d --build
   check live sh "$HP_WORKDIR/.hp-checks/blog" built
   neutral ls cat pwd cd vim vi nano
   on pass say "docker compose up сам собрал образ и сам его запустил. Поменяешь Dockerfile — пересобрать велит docker compose up -d --build."
   hint output "pull access denied" read build.md
   hint output "registry-1.docker.io" read build.md
   hint output "yaml:" say "compose не понял файл: в YAML важны отступы — только пробелы, вложенность ровная."
-  hint tries 5 say "Что ответил docker compose up? Где он искал образ blog?"
+  hint tries 5 say "Что ответил docker compose up? Где он искал образ hp-course/blog?"
 
 stage
   say "Пусть заголовок блога и порт берутся из файла ./blog/.env: заголовок «Блог Пельменя», порт 8087. В compose.yaml их быть не должно"
@@ -71,5 +69,10 @@ stage
   accept cmd "docker compose down" ok
   check live [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ] && [ -z "$(docker network ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ]
   on pass say "Порты свободны, описание сервисов сохранилось в compose.yaml."
+
+stage
+  say "Удали учебный образ hp-course/blog"
+  solve docker rmi hp-course/blog
+  check live docker image ls -q >/dev/null && ! docker image inspect hp-course/blog >/dev/null 2>&1
 
 exec finale
