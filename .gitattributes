@@ -9,4 +9,7 @@
 /.idea/ export-ignore
 /.obsidian/ export-ignore
 /reports/ export-ignore
+# HashPass fetches these native practice images with their tasks from the pool.
+/content/tasks/docker-*/data/**/*.tar.gz export-ignore
+/content/tasks/compose-*/data/**/*.tar.gz export-ignore
 /src/hashpass/version.py export-subst
