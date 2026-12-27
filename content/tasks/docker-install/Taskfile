@@ -1,20 +1,25 @@
 image docker-install:1
 
-run mkdir -p /usr/local/share/hp-docker && touch /usr/local/share/hp-docker/host-course
+copy wiki.md /home/student/INSTALL.md
+run sed -i '1,/^---$/d' /home/student/INSTALL.md && mkdir -p /usr/local/share/hp-docker && touch /usr/local/share/hp-docker/host-course
 
-read brief.md
+settings
+  pager on
+
+voice
+  hello show file /home/student/INSTALL.md
 
 stage
-  say "Установи Docker Engine на свой Linux-компьютер и проверь из своей учётной записи, что клиент видит работающий локальный сервер"
+  say "Установи Docker Engine прямо в этом терминале по инструкции выше. Чтобы перечитать её, введи cat INSTALL.md. Когда служба запущена, введи docker version"
   solve docker version
   accept cmd "docker version" ok
   check live docker version --format '{{range .Server.Components}}{{println .Name}}{{end}}' | grep -Fxq Engine
   on pass say "Клиент получил версию сервера. Теперь он может отправлять ему команды для работы с контейнерами."
-  hint output "permission denied" say "Проверь, применились ли права твоего пользователя на сокет Docker после нового входа."
-  hint output "Cannot connect" say "Что показывает состояние службы Docker на этой машине?"
+  hint output "permission denied while trying to connect" say "Проверь, применились ли права твоего пользователя на сокет Docker после нового входа."
+  hint output "Cannot connect to the Docker daemon at" say "Что показывает состояние службы Docker на этой машине?"
 
 stage
-  say "Установи плагин Docker Compose и выведи его версию"
+  say "Проверь установленный плагин командой docker compose version"
   solve docker compose version
   accept cmd "docker compose version" ok
   check live docker compose version
