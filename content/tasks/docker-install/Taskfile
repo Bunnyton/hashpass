@@ -1,22 +1,23 @@
 image docker-install:1
 
 copy wiki.md /home/student/INSTALL.md
-run sed -i '1,/^---$/d; /^## Ссылки$/,$d' /home/student/INSTALL.md && mkdir -p /usr/local/share/hp-docker && touch /usr/local/share/hp-docker/host-course
+run sed -i '1,/^---$/d; /^## Подробнее$/,$d' /home/student/INSTALL.md && mkdir -p /usr/local/share/hp-docker && touch /usr/local/share/hp-docker/host-course
 
 read /home/student/INSTALL.md
 
 stage
-  say "Установи Docker Engine и проверь связь с сервером командой docker version. Инструкция — readme."
-  solve docker version
+  say "Проверь, что Docker отвечает: docker ps"
+  solve docker ps
+  accept cmd "docker ps" ok
   accept cmd "docker version" ok
   check live docker version --format '{{range .Server.Components}}{{println .Name}}{{end}}' | grep -Fxq Engine
-  on pass say "Клиент получил версию сервера. Теперь он может отправлять ему команды для работы с контейнерами."
-  hint output "permission denied while trying to connect" say "Проверь, применились ли права твоего пользователя на сокет Docker после нового входа."
-  hint output "Cannot connect to the Docker daemon at" say "Что показывает состояние службы Docker на этой машине?"
+  hint output "permission denied" say "Добавь себя в группу docker последней командой установки из readme. Выйди из учётной записи, войди снова и открой задание."
+  hint output "Cannot connect to the Docker daemon" say "Запусти службу командой sudo systemctl enable --now docker."
 
 stage
-  say "Проверь установленный плагин командой docker compose version"
-  solve docker compose version
+  say "Проверь Compose: docker compose ls"
+  solve docker compose ls
+  accept cmd "docker compose ls" ok
   accept cmd "docker compose version" ok
   check live docker compose version
   on pass say "Compose доступен как подкоманда Docker. В следующих заданиях он будет поднимать несколько сервисов из одного файла."

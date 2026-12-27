@@ -1,5 +1,5 @@
 # Установка Docker на Linux
 
-Установи Docker Engine и плагин Compose прямо в терминале задания на своём Linux-компьютере. При запуске появится пошаговая инструкция. Если Docker уже установлен, введи по очереди `docker version` и `docker compose version`.
+Установи Docker Engine и Compose в терминале задания по инструкции Docker. Все команды видны при входе. Если оба уже установлены, выполни только `docker ps` и `docker compose ls`.
 
 [Как установить Docker и проверить доступ](/web/wiki/bunnyton/docker-install)
