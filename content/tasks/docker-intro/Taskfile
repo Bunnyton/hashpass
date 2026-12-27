@@ -2,10 +2,6 @@ image docker-intro:1
 from docker-install:1
 
 hidden hp
-
-settings
-  type-speed 2000
-
 read brief.md
 
 stage
