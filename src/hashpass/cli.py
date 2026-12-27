@@ -62,7 +62,7 @@ from hashpass.image.debian import prepare_debian_tar
 from hashpass.imagestore.store import ImageStore, did_you_mean, registry_key
 from hashpass.lab.build import stage_nodes
 from hashpass.lab.parse import labfile_of, load_labfile
-from hashpass.pool import LEGACY_POOL_HOSTS, POOL_URL
+from hashpass.pool import BASE_IMAGE_REF, LEGACY_POOL_HOSTS, POOL_URL
 from hashpass.progress import current_stage
 from hashpass.recipe.model import (
     Action,
@@ -116,9 +116,6 @@ _REGISTRY_START_TRIES = 50   # poll the auto-started service ~5s (50 x 0.1s) bef
 _LOCAL_POOL_START_TRIES = 300   # an offline install's pool: up to ~30 s on a slow disk
 _BASE_IMAGE = "debian:trixie-slim"  # slim boots + runs machinectl-shell commands reliably;
 # full debian:trixie breaks command execution in the booted machine (and adds no ps/systemd).
-_BASE_OWNER = "bunnyton"   # the base image lives in its author's namespace, like any image
-_BASE_NAME = "debian"
-_BASE_VERSION = "trixie"
 _DEFAULT_STUDENT = "local"
 _STOP_WORDS = frozenset({"exit", "quit"})
 _COL_GAP = "  "
@@ -212,12 +209,12 @@ def base_ref() -> str:
     Docker-like: an updated base (new runtime stamp inside it) is re-pushed under the SAME
     tag; students pick it up by the pool digest, never by a new ref.
     """
-    return f"{_BASE_OWNER}/{_BASE_NAME}:{_BASE_VERSION}"
+    return BASE_IMAGE_REF
 
 
 def _legacy_base_ref() -> str:
     """Return the pre-2026-09-27 stamped, un-namespaced base ref (`debian:trixie-<stamp>`)."""
-    return f"{_BASE_NAME}:{_BASE_VERSION}-{runtime_stamp()}"
+    return f"{BASE_IMAGE_REF.rsplit('/', 1)[-1]}-{runtime_stamp()}"
 
 
 def _local_base_layer(store: ImageStore) -> Path | None:

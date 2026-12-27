@@ -127,3 +127,21 @@ def test_push_base_compares_the_digest_of_the_target_pool_not_of_the_last_pool_u
         assert cli.cmd_push_base(author_env, prod_url, io=_io(out)) == 0        # deploy to prod
         assert RemoteRegistry(prod_url).image_digest(ref) != prod_first        # prod updated
         assert not any("другой машины" in s for s in out)
+
+
+@pytest.mark.tier2
+def test_rebuilt_native_base_drops_its_legacy_self_dependency(registry, author_env, tmp_path):
+    client = RemoteRegistry(registry.base_url)
+    token = client.login("bunnyton", "pw-correct")
+    amd = ImageStore(author_env.images)
+    ref = _seed_base(amd, tmp_path, "legacy")
+    client.push(amd, ref, token=token)
+    _seed_base(amd, tmp_path, "recovered")
+    client.push(amd, ref, token=token, base=f"{ref}_v1")
+    arm = ImageStore(tmp_path / "arm64", architecture="arm64")
+    _seed_base(amd, tmp_path, "native-amd64")
+    _seed_base(arm, tmp_path, "native-arm64")
+
+    assert client.push(amd, ref, token=token, variants={"arm64": arm}) == [f"{ref}_v3"]
+    head = client.revisions("bunnyton/debian", token=token)["tags"]["trixie"][-1]
+    assert all(not variant.get("base") for variant in head["variants"].values())

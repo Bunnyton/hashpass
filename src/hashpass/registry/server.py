@@ -33,7 +33,7 @@ from werkzeug.serving import make_server as _wsgi_make_server
 from hashpass.architecture import SUPPORTED_ARCHES
 from hashpass.imagestore.store import ImageStore, did_you_mean
 from hashpass.key import global_key
-from hashpass.pool import POOL_URL
+from hashpass.pool import BASE_IMAGE_REF, POOL_URL
 from hashpass.registry import courses as course_model
 from hashpass.registry import era, perms
 from hashpass.registry.access import can, sees_hidden
@@ -2750,6 +2750,10 @@ class PoolServer:
             base = prev_base
             if raw_base:
                 base = self._pin(raw_base, user, retained=(prev_base,) if prev_base else ())
+            elif has_image and st.intent.get("paired") and ref_tag == BASE_IMAGE_REF and _base_tag(prev_base) == ref_tag:
+                # A full native base replaces the rootfs. A recovered revision can still point
+                # at its own previous AMD64-only generation, which the new pair does not use.
+                base = None
             if base and idx.visibility == "public" and self.repo(base.partition(":")[0]).visibility == "private":
                 st.remove()
                 return self._json(HTTPStatus.CONFLICT, {"error": f"публичный образ нельзя строить на приватной базе {base}"})
