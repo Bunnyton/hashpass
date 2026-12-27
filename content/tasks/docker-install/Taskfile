@@ -11,8 +11,8 @@ stage
   accept cmd "docker ps" ok
   accept cmd "docker version" ok
   check live docker version --format '{{range .Server.Components}}{{println .Name}}{{end}}' | grep -Fxq Engine
-  hint output "permission denied" say "Добавь себя в группу docker последней командой установки из readme. Выйди из учётной записи, войди снова и открой задание."
-  hint output "Cannot connect to the Docker daemon" say "Запусти службу командой sudo systemctl enable --now docker."
+  hint output "permission denied" say "В терминале хоста добавь себя в группу docker последней командой установки из readme. Выйди из сеанса Linux, войди снова и открой задание."
+  hint output "Cannot connect to the Docker daemon" say "В терминале хоста запусти службу командой sudo systemctl enable --now docker."
 
 stage
   say "Проверь Compose: docker compose ls"

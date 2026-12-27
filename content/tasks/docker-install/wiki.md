@@ -3,8 +3,8 @@ tags: docker, установка, linux, compose
 ---
 # Установка Docker
 
-Вводи по одной строке прямо здесь. Если Docker и Compose
-уже установлены, переходи к двум командам проверки.
+Установка — в отдельном терминале хоста, где запущен HashPass.
+Если Docker и Compose уже работают, сразу переходи к проверке.
 
 ```sh
 curl -fsSL https://get.docker.com -o get-docker.sh
@@ -13,8 +13,8 @@ sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER"
 ```
 
-После установки выйди из учётной записи, войди снова
-и открой это задание. Для проверки введи по очереди:
+После установки выйди из сеанса Linux и войди снова.
+Для проверки открой docker-install и выполни в задании:
 
 ```sh
 docker ps
