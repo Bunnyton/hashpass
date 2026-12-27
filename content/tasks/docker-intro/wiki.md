@@ -15,3 +15,5 @@ tags: docker, контейнер, образ, maigret
 
 Вариант образа с тегом `web` запускает Maigret с интерфейсом для браузера.
 [Документация Maigret](https://github.com/soxoj/maigret#docker)
+
+[Источник — «Что такое Docker?», Merion Academy](https://www.youtube.com/watch?v=aZTL2zRmOnA)
