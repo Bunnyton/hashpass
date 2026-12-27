@@ -1,4 +1,4 @@
-"""The Docker course operates on the student's host alongside existing projects."""
+"""Docker courses use the host's Engine from the Debian lesson console."""
 import re
 import shlex
 import subprocess
@@ -23,15 +23,18 @@ def test_install_precedes_every_host_docker_lesson():
             assert recipe.name not in seen and len(recipe.parents) == 1, lesson.name
             seen.add(recipe.name)
             recipe = parse_task(TASKS / recipe.parents[0].split(":")[0])
-    assert "host-course" in (TASKS / "docker-install/Taskfile").read_text()
+    taskfile = (TASKS / "docker-install/Taskfile").read_text()
+    assert "guest-course" in taskfile and "host-course" not in taskfile
+    packages = next(line for line in taskfile.splitlines() if "apt-get install" in line).split()
+    assert {"docker-cli", "docker-compose", "docker-buildx", "curl"} <= set(packages)
     install = parse_task(TASKS / "docker-install")
     checks = [stage.check_live for stage in install.stages if stage.check_live]
     assert any("docker version" in check for check in checks)
-    assert any("docker compose version" in check for check in checks)
+    assert any("docker compose ls" in check for check in checks)
 
 
 @pytest.mark.parametrize("lesson", LESSONS, ids=lambda path: path.name)
-def test_host_solves_and_checks_can_run_outside_the_guest(lesson):
+def test_docker_solves_and_checks_use_the_session_workdir_and_scoped_cleanup(lesson):
     for stage in parse_task(lesson).stages:
         for command in [*stage.solve, stage.check_live or ""]:
             assert "/home/student" not in command and "/usr/local/lib/hp-" not in command

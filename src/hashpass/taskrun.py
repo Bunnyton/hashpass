@@ -516,7 +516,7 @@ class TaskSession:
         self.student = student
         self.nodes = nodes or {}     # a lab's other machines, by name (spec 2026-11-02)
         self.lab = lab
-        self.host_check: Callable[[str], int] | None = None
+        self.docker_lesson = None
         self.hp_dir = Path(hp_dir)
         self.meta = stored.meta
         self.checks = load_bundle(stored.bundle_dir).checks
@@ -665,8 +665,8 @@ class TaskSession:
     def _check_live(self, sm: StageMeta) -> int:
         """Run a stage's `check live` in the console, or in the lab machine it names (fail closed)."""
         node = getattr(sm, "check_node", None)
-        if node is None and self.host_check is not None:
-            return self.host_check(sm.check)
+        if node is None and self.docker_lesson is not None:
+            return self.docker_lesson.check(sm.check)
         if node is None or node not in self.nodes:
             return self.student.check_live(sm.check) if node is None else 1
         return self.nodes[node].check_live(sm.check)

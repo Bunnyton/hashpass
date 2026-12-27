@@ -1,11 +1,4 @@
-# The host console uses the same grading hooks as the guest shell.
-source "${BASH_SOURCE[0]%/*}/runtime/etc/hp-bashrc"
-
-if [[ -n ${HP_IMAGE_HINT:-} ]]; then
-    printf '\033[1;33m%s\033[0m\n' "$HP_IMAGE_HINT"
-fi
-
-__hp_host_prompt() {
+__hp_docker_prompt() {
     [[ -n ${HP_LESSON_NAME:-} && -n ${HP_WORKDIR:-} ]] || return 0
     [[ $PWD == "$HP_WORKDIR" || $PWD == "$HP_WORKDIR/"* ]] || return 0
 
@@ -16,4 +9,4 @@ __hp_host_prompt() {
     # Substitute a variable reference so directory names are rendered as data.
     PS1=${PS1/'\w'/'${__hp_lesson_path}'}
 }
-PROMPT_COMMAND+='; __hp_host_prompt'
+PROMPT_COMMAND+='; __hp_docker_prompt'

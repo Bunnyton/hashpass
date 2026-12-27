@@ -874,6 +874,9 @@ def _render_intro(session: object, readme: str | None, io: Io) -> None:
     session.fire_intro()                     # top-level `say`/`read`/`exec` before the stages
     if readme:
         session.read_text(readme)            # markdown, paged (Enter), even reveal
+    if (lesson := getattr(session, "docker_lesson", None)) and (hints := lesson.image_hints()):
+        io.write("\x1b[33mДля задания нужны образы. Выполните в этом терминале:\n"
+                 + "\n".join(hints) + "\x1b[0m\n")
     session.enter_stage()                    # stage-1 on_enter (its dose of theory)
     _announce_stage(session, io)             # ...then the goal, right before the prompt
 
@@ -982,6 +985,8 @@ def _policy_reply(session: object) -> str:
     Lists are comma-joined; each `block` rule travels as base64 of `base␟mode␟pattern␟message`
     (free text never collides with the `;`/`,` separators).
     """
+    if lesson := getattr(session, "docker_lesson", None):
+        lesson.ensure_socket()  # The guest asks for its policy just before executing the command.
     stage = current_stage(session.progress)
     if stage is None:
         # Solved: a step's own restrictions are over, but the rules every step shares -- a
@@ -1281,8 +1286,9 @@ def _sound_args(environ: Mapping[str, str]) -> list[str]:
     return args
 
 
-def _interactive_console(runner: object, *, user: str | None = None, sudo: bool = True,
-                         grade_port: int | None = None, extra_args: list[str] | None = None) -> None:
+def _interactive_console(runner: object, *, user: str | None = None, sudo: bool = True,  # noqa: PLR0913
+                         grade_port: int | None = None, extra_args: list[str] | None = None,
+                         share_sound: bool = True) -> None:
     """
     Boot the student's machine in the FOREGROUND, on the real terminal; return once it powers off.
 
@@ -1298,7 +1304,7 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
     machine = machines.machine_name()
     term, term_args = _console_term(Path(runner.rootfs), os.environ)
     argv = [*apparmor.nspawn_cmd(), "-b", "-q", "-M", machine, f"--setenv=TERM={term}", *term_args,
-            *_sound_args(os.environ)]
+            *(_sound_args(os.environ) if share_sound else [])]
     if user:
         argv.append(f"--setenv=HP_USER={user}")
     argv.append(f"--setenv=HP_SUDO={'on' if sudo else 'off'}")
@@ -1421,9 +1427,8 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
     with _task_exit_signals(stop):
         try:
             extra = []
-            host = HostLesson.open(ref, session.student.rootfs, workdir / "lesson", store)
-            if host is not None:
-                session.host_check = host.check
+            host = HostLesson.open(ref, session.student, workdir / "lesson", store)
+            session.docker_lesson = host
             port, grader = _grade_server(session, router, io.clock, stop, session.meta.readme, history,
                                          sockets=lab.sockets if lab is not None else None)
             if lab is not None:            # a lab: its other machines come up first (spec 2026-11-02)

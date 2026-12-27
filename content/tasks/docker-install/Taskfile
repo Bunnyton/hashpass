@@ -1,23 +1,22 @@
 image docker-install:1
+run apt-get update && apt-get install -y --no-install-recommends curl ca-certificates docker-cli docker-compose docker-buildx && rm -rf /var/lib/apt/lists/*
 
 copy data/docker-docs /home/student/docker-docs
-run mkdir -p /usr/local/share/hp-docker && touch /usr/local/share/hp-docker/host-course
+run mkdir -p /usr/local/share/hp-docker && touch /usr/local/share/hp-docker/guest-course
 
 read brief.md
 
 stage
-  say "Проверь, что Docker отвечает: docker ps"
+  say "В Debian задания выполни docker ps, чтобы увидеть контейнеры хоста"
   solve docker ps
   accept cmd "docker ps" ok
-  accept cmd "docker version" ok
   check live docker version --format '{{range .Server.Components}}{{println .Name}}{{end}}' | grep -Fxq Engine
-  hint output "permission denied" say "Открой раздел Manage Docker as a non-root user в docker-docs/linux-postinstall.md. После добавления в группу войди в сеанс Linux заново."
+  hint output "permission denied" say "Проверь в отдельном терминале хоста, что твоя учётная запись входит в группу docker: id -nG \"$USER\". Вернись в задание и повтори docker ps."
   hint output "Cannot connect to the Docker daemon" say "В терминале хоста запусти службу командой sudo systemctl enable --now docker."
 
 stage
-  say "Проверь Compose: docker compose ls"
+  say "В том же терминале выполни docker compose ls, чтобы увидеть проекты Compose на хосте"
   solve docker compose ls
   accept cmd "docker compose ls" ok
-  accept cmd "docker compose version" ok
-  check live docker compose version
+  check live docker compose ls
   on pass say "Compose доступен как подкоманда Docker. В следующих заданиях он будет поднимать несколько сервисов из одного файла."

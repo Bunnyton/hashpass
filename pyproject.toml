@@ -35,7 +35,7 @@ where = ["src"]
     "runtime/**/.*",
     "runtime/.hash/.keep",
     "uninstall.sh",
-    "host-bashrc",
+    "docker-prompt.bash",
 ]
 
 

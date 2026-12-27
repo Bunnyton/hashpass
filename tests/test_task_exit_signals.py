@@ -14,13 +14,13 @@ pytestmark = pytest.mark.tier1
 
 @pytest.mark.parametrize("signum", [signal.SIGHUP, signal.SIGTERM])
 def test_termination_releases_task_and_restores_handler(tmp_path, monkeypatch, signum):
-    previous = signal.getsignal(signum)
     cleaned = []
     session = SimpleNamespace(student=SimpleNamespace(rootfs=tmp_path), meta=SimpleNamespace(readme=None),
                               teardown=lambda: cleaned.append("unmount"))
+    grader = SimpleNamespace(start=lambda: None, is_alive=lambda: True)
     monkeypatch.setattr(cli, "ensure_base_image", lambda *_args, **_kw: tmp_path)
     monkeypatch.setattr(cli, "run_task", lambda *_args, **_kw: session)
-    monkeypatch.setattr(cli, "_grade_server", lambda *_args, **_kw: (1234, SimpleNamespace(start=lambda: None, is_alive=lambda: True)))
+    monkeypatch.setattr(cli, "_grade_server", lambda *_args, **_kw: (1234, grader))
     monkeypatch.setattr(cli, "_reset_workdir", lambda path: cleaned.append(path.parent))
 
     def hang_up(*_args: object) -> None:
@@ -28,11 +28,15 @@ def test_termination_releases_task_and_restores_handler(tmp_path, monkeypatch, s
         signal.raise_signal(signum)
 
     monkeypatch.setattr(cli, "_launch_task_console", hang_up)
-    with pytest.raises(SystemExit) as exc:
-        _run_task(SimpleNamespace(work=tmp_path), "test/lesson:1", None, _default_io())
-    assert exc.value.code == 128 + signum
-    assert cleaned == ["unmount", tmp_path / "run"]
-    assert signal.getsignal(signum) == previous
+    previous = signal.signal(signum, signal.SIG_DFL)
+    try:
+        with pytest.raises(SystemExit) as exc:
+            _run_task(SimpleNamespace(work=tmp_path), "test/lesson:1", None, _default_io())
+        assert exc.value.code == 128 + signum
+        assert cleaned == ["unmount", tmp_path / "run"]
+        assert signal.getsignal(signum) == signal.SIG_DFL
+    finally:
+        signal.signal(signum, previous)
 
 
 def test_termination_leaves_ignored_signals_and_worker_threads_alone():

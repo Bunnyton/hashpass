@@ -26,10 +26,12 @@ tags: docker, тома, данные, файлы
 ## Каталог машины в контейнере
 
 Ключ `-v` (volume) у `docker run`: **слева** — путь на машине, **справа** — путь внутри
-контейнера, куда он ляжет. Сайт из своего каталога в nginx:
+контейнера, куда он ляжет. В терминале задания создай сайт в рабочей папке: её видит и движок хоста.
 
+    $ mkdir -p site
+    $ echo '<h1>Заметки</h1>' > site/index.html
     $ docker run -d --name mytest-notes -p 18090:80 \
-        -v /tmp/tmp.WE8cZHmdsx/site:/usr/share/nginx/html:ro nginx:alpine
+        -v "$PWD/site":/usr/share/nginx/html:ro nginx:alpine
     $ curl -s http://localhost:18090/
     <h1>Заметки</h1>
 
@@ -53,12 +55,12 @@ tags: docker, тома, данные, файлы
 
 Контейнер может и писать в подключённый каталог — файл окажется на машине:
 
-    $ docker run --rm -v /tmp/tmp.WE8cZHmdsx/site:/data busybox sh -c 'echo из контейнера > /data/hello.txt'
+    $ docker run --rm -v "$PWD/site":/data busybox sh -c 'echo из контейнера > /data/hello.txt'
     $ cat site/hello.txt
     из контейнера
 
-Хозяином файла окажется пользователь из контейнера — у обычного docker это root. (В учебной
-консоли docker работает без root, и файлы остаются твоими.)
+При стандартной настройке Docker Engine контейнер BusyBox запишет файл от имени root.
+Владельца можно проверить командой `ls -l site/hello.txt`.
 
 Если контейнеру писать незачем, допиши `:ro` (read-only) — сервер ничего не испортит:
 
@@ -68,7 +70,9 @@ tags: docker, тома, данные, файлы
 Что подключено к контейнеру, покажет `docker inspect`:
 
     $ docker inspect -f '{{range .Mounts}}{{.Type}} {{.Source}} -> {{.Destination}} rw={{.RW}}{{println}}{{end}}' mytest-notes
-    bind /tmp/tmp.WE8cZHmdsx/site -> /usr/share/nginx/html rw=false
+
+В выводе после `bind` будет полный путь к твоему каталогу `site`, а `rw=false` означает
+подключение только для чтения.
 
 ## Путь или имя тома
 

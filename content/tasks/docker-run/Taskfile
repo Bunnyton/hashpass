@@ -28,7 +28,7 @@ stage
   accept output "Alpine Linux"
   check live docker container inspect hp-alpine
   neutral ls cat pwd cd
-  on pass say "Ядро у Alpine и твоей системы одно, а файлы, программы и пакеты — свои."
+  on pass say "В терминале задания cat /etc/os-release покажет Debian. В контейнере эта команда показала Alpine. У обеих систем свои файлы и общее ядро Linux хоста."
   hint output "registry-1.docker.io" say "Скачать образ из интернета не вышло. Что уже лежит на машине, покажет docker images."
   hint tries 5 say "Название и версия системы лежат в файле, который ты уже читал в /etc."
   hint tries 10 say "Сначала образ, потом команда — она выполнится внутри контейнера. Какой файл в /etc описывает систему?"

@@ -17,17 +17,17 @@ tags: docker, ядро, процессы, namespaces
 Всё остальное — `bash`, `ls`, `nginx` — программы, которые просят ядро о работе. Дистрибутив
 (Debian, Alpine, Ubuntu) — это набор программ и файлов **вокруг** ядра.
 
-`uname` печатает сведения о ядре. Сравним машину и два разных контейнера:
+`uname` печатает сведения о ядре. Сравним Debian задания и два контейнера Docker:
 
     $ uname -a
-    Linux anya 6.12.105+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.105-1 (2026-08-24) x86_64 GNU/Linux
+    Linux hashpass 6.12.105+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.105-1 (2026-08-24) x86_64 GNU/Linux
     $ docker run --rm alpine uname -a
     Linux 8d04cb334b9e 6.12.105+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.105-1 (2026-08-24) x86_64 Linux
     $ docker run --rm busybox uname -a
     Linux fa9d93009bda 6.12.105+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.105-1 (2026-08-24) x86_64 GNU/Linux
 
-Внутри Alpine — а ядро собрано Debian: то же самое, что у машины. Разные только имена машин
-(у контейнеров — их ID). Отдельные поля `uname` выбирают ключами — `uname --help`.
+Версия ядра во всех трёх строках совпадает: Debian задания, Alpine и BusyBox работают на
+ядре Linux хоста. У каждого окружения свои файлы и имя машины. Версию ядра отдельно показывает `uname -r`.
 
 Отсюда следствия:
 
@@ -38,16 +38,10 @@ tags: docker, ядро, процессы, namespaces
 
 ## Контейнер — это процесс машины
 
-Запустим в фоне контейнер, который просто спит, и поищем его среди процессов машины:
+Запустим в фоне контейнер, который просто спит. Команда `docker top` запросит у движка
+список процессов контейнера с их номерами на хосте:
 
     $ docker run -d --name mytest-sleeper busybox sleep 777
-    $ ps -ef | grep "sleep 777"
-    root      407890  407867  3 02:20 ?        00:00:00 sleep 777
-
-Вот он — обычный процесс с обычным номером, родитель — служебный процесс docker. Тот же
-список процессов контейнера, но глазами машины, даёт `docker top`, а номер на машине —
-`docker inspect`:
-
     $ docker top mytest-sleeper
     UID                 PID                 PPID                C                   STIME               TTY                 TIME                CMD
     root                407890              407867              3                   02:20               ?                   00:00:00            sleep 777
@@ -79,27 +73,14 @@ tags: docker, ядро, процессы, namespaces
     user    свои пользователи: root внутри — не root снаружи
     cgroup  своё дерево cgroups — групп с ограничениями памяти и процессора
 
-У каждого процесса они видны в `/proc/<PID>/ns` — номер в скобках и есть пространство. Своя
-оболочка на машине:
+У каждого процесса они видны в `/proc/<PID>/ns`. Сравни пространство PID в Debian задания
+и в Alpine:
 
-    $ readlink /proc/self/ns/pid /proc/self/ns/net /proc/self/ns/uts
-    pid:[4026531836]
-    net:[4026531840]
-    uts:[4026531838]
+    $ readlink /proc/self/ns/pid
+    $ docker run --rm alpine readlink /proc/self/ns/pid
 
-И процесс в контейнере:
-
-    $ docker run --rm alpine ls -l /proc/self/ns
-    lrwxrwxrwx    1 root     root             0 Nov  3 23:20 ipc -> ipc:[4026535413]
-    lrwxrwxrwx    1 root     root             0 Nov  3 23:20 mnt -> mnt:[4026535411]
-    lrwxrwxrwx    1 root     root             0 Nov  3 23:20 net -> net:[4026535416]
-    lrwxrwxrwx    1 root     root             0 Nov  3 23:20 pid -> pid:[4026535414]
-    lrwxrwxrwx    1 root     root             0 Nov  3 23:20 user -> user:[4026531837]
-    lrwxrwxrwx    1 root     root             0 Nov  3 23:20 uts -> uts:[4026535412]
-
-(здесь показаны не все строки). Номера pid, net, uts, mnt — другие: у контейнера свои. А
-`user` совпадает с машиной: на этом docker пространство пользователей не включено, и root в
-контейнере — тот же root ядра. Это настройка (`userns-remap` или rootless Docker).
+Обе команды выведут `pid:[номер]`. Номера различаются, потому что Debian задания и
+контейнер видят процессы в разных пространствах имён.
 
 Своё имя машины — пространство uts в деле:
 
