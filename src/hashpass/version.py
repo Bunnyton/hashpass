@@ -4,10 +4,9 @@ import os
 import re
 import subprocess
 import sys
-import threading
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from collections.abc import Callable
+from contextlib import suppress
 from importlib import metadata
 from pathlib import Path
 
@@ -101,26 +100,6 @@ def _pip_install(commit: str) -> bool:
 
 def _updates_disabled(argv: list[str]) -> bool:
     return bool(os.environ.get(_ENV_NO_UPDATE) or os.environ.get(_ENV_UPDATED) or "--no-update" in argv)
-
-
-@contextmanager
-def student_session_update(module: str, argv: list[str]) -> Iterator[None]:
-    """Check GitHub in the background and install a discovered update after the console closes."""
-    current = None if _updates_disabled(argv) else installed_commit()
-    if not current:
-        yield
-        return
-    latest = None
-
-    def check() -> None:
-        nonlocal latest
-        latest = remote_commit()
-
-    worker = threading.Thread(target=check, daemon=True)
-    worker.start()
-    yield
-    if not worker.is_alive() and latest:
-        check_and_update(module, argv, fetch=lambda: latest, reexec=False)
 
 
 def check_and_update(module: str, argv: list[str], *,  # noqa: PLR0913

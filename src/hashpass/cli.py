@@ -97,7 +97,7 @@ from hashpass.taskbuild import build_task
 from hashpass.taskdigest import task_digest
 from hashpass.taskrun import run_task, task_goal
 from hashpass.taskstore import task_dir
-from hashpass.version import check_and_update, student_session_update, watch_for_updates
+from hashpass.version import check_and_update, watch_for_updates
 
 _ENV_HOME = "HASHPASS_HOME"
 _HOME_DIRNAME = ".hashpass"
@@ -3660,7 +3660,6 @@ def run_main(parser: argparse.ArgumentParser,
     """
     real_argv = list(argv) if argv is not None else sys.argv[1:]
     args = parser.parse_args(argv)
-    student_session = parser.prog == "hashpass" and args.command in (None, "run")
     try:
         if args.command == "serve" and args.web_terminal and os.geteuid() != 0:
             # Authenticate on the operator's terminal before binding any browser endpoint.
@@ -3672,13 +3671,10 @@ def run_main(parser: argparse.ArgumentParser,
             sys.stderr.write("Запуск веб-терминалов от root. sudo при необходимости запросит пароль здесь.\n")
             argv_root = ["sudo", "-H", *settings, "--", sys.executable, "-m", _running_module(), *real_argv]
             os.execvp("sudo", argv_root)  # noqa: S606 — sudo authenticates on the local operator terminal
-        if not student_session and args.command != "uninstall":
+        if args.command != "uninstall":
             with contextlib.suppress(Exception):   # self-update is best-effort; never block the CLI
                 check_and_update(parser.prog, real_argv)
         env = build_env()
-        if student_session:
-            with student_session_update(parser.prog, real_argv):
-                return dispatch(env, args)
         return dispatch(env, args)
     except (KeyboardInterrupt, EOFError):
         sys.stderr.write(f"\n{parser.prog}: прервано\n")
