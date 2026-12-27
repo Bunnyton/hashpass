@@ -1,8 +1,12 @@
 """Tier1: course pages render what the viewer may see (spec 2026-10-21 §11)."""
 import http.cookiejar
+import json
+import subprocess
+import sys
 import urllib.parse
 import urllib.request
 from http import HTTPStatus
+from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
@@ -289,11 +293,140 @@ def test_the_owner_hides_and_moves_tasks_in_place(pool: _Courses) -> None:
     assert code == 200 and body["rev"] == rev + 1  # noqa: PLR2004
 
 
+_TERMINAL_SETTINGS = "/web/pool/terminal"
+
+
+def _grant(pool: _Courses, key: str, *, user: str = "bunnyton", method: str = "PUT") -> int:
+    return pool.call(method, _TERMINAL_SETTINGS, user, {"key": key})[0]
+
+
+def _linux_key(pool: _Courses) -> str:
+    courses = pool.call("GET", "/courses", "bunnyton")[1]["courses"]
+    return "course:" + next(c["id"] for c in courses if c["ref"] == "bob/linux")
+
+
+def _ws_status(pool: _Courses, path: str) -> int:
+    conn = HTTPConnection(urllib.parse.urlsplit(pool.url).netloc, timeout=5)
+    try:
+        conn.request("GET", path + "ws", headers={"Connection": "Upgrade", "Upgrade": "websocket",
+                     "Origin": pool.url, "Cookie": f"hp_session={pool.tok['kid']}"})
+        return conn.getresponse().status
+    finally:
+        conn.close()
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+def test_terminal_requires_an_admin_grant(pool: _Courses) -> None:
+    kid = _browser(pool, "kid")
+    owner = _browser(pool, "bob")
+    admin = _browser(pool, "bunnyton")
+    ref = "bob/git-init:1"
+    path = f"/c/bob/linux/terminal/{ref}/"
+    assert _page(kid, pool.url + path + "token")[0] == HTTPStatus.NOT_FOUND
+    assert _TERMINAL_SETTINGS in _page(admin, pool.url + "/web/settings")[1]
+    assert _TERMINAL_SETTINGS not in _page(owner, pool.url + "/web/settings")[1]
+    assert _page(owner, pool.url + _TERMINAL_SETTINGS)[0] == HTTPStatus.FORBIDDEN
+    course = _linux_key(pool)
+    task = "task:" + ref
+    pool.push("bob/standalone", "1", image="two", task="t2")
+    controls = _page(admin, pool.url + _TERMINAL_SETTINGS)[1]
+    assert course in controls and task in controls and "task:bob/standalone:1" in controls
+    assert _grant(pool, course, user="bob") == HTTPStatus.FORBIDDEN
+    assert _grant(pool, task, user="kid") == HTTPStatus.FORBIDDEN
+    for page in ("/", "/?type=tasks&partial=1", "/c/bob/linux", f"/web/image/{ref}"):
+        assert path not in _page(kid, pool.url + page)[1]
+    for suffix in ("", "token", "?run=abc"):
+        assert _page(kid, pool.url + path + suffix)[0] == HTTPStatus.NOT_FOUND
+
+    assert _ws_status(pool, path) == HTTPStatus.NOT_FOUND
+
+    assert _grant(pool, course) == HTTPStatus.OK
+    controls = _page(admin, pool.url + _TERMINAL_SETTINGS)[1]
+    assert f"name='key' value='{course}'" in controls and f"data-api='DELETE {_TERMINAL_SETTINGS}'" in controls
+    assert _ws_status(pool, path) == HTTPStatus.BAD_REQUEST  # accepted by access gate, missing run ID
+    assert _page(kid, pool.url + path + "token")[0] == HTTPStatus.OK
+    assert _grant(pool, task) == HTTPStatus.OK
+    assert _grant(pool, course, method="DELETE") == HTTPStatus.OK
+    assert _page(kid, pool.url + path + "token")[0] == HTTPStatus.OK
+    assert _grant(pool, task, method="DELETE", user="bob") == HTTPStatus.FORBIDDEN
+    assert _grant(pool, task, method="DELETE") == HTTPStatus.OK
+    assert _page(kid, pool.url + path + "token")[0] == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+def test_terminal_worker_rechecks_revoked_grant(pool: _Courses, tmp_path: Path) -> None:
+    key = _linux_key(pool)
+    assert _grant(pool, key) == HTTPStatus.OK
+    launch = tmp_path / "run.json"
+    launch.write_text(json.dumps({"home": str(tmp_path / "home"), "certificate": None, "pool": pool.url,
+                                  "course": "bob/linux", "ref": "bob/git-init:1", "token": pool.tok["kid"],
+                                  "user": "kid", "run": "test-run"}))
+    assert _grant(pool, key, method="DELETE") == HTTPStatus.OK
+    child = subprocess.run([sys.executable, "-m", "hashpass.registry.course_terminal", str(launch)],
+                           capture_output=True, text=True, timeout=10, check=False)
+    assert child.returncode == 1
+    assert "hashpass.test-run.unavailable" in child.stdout
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+def test_terminal_settings_use_the_pool_content_permission(pool: _Courses) -> None:
+    pool.r.users.set_role("max", "admin")
+    pool.r.users.set_perms("max", ["people"])
+    manager = _browser(pool, "max")
+    assert _page(manager, pool.url + _TERMINAL_SETTINGS)[0] == HTTPStatus.FORBIDDEN
+    assert _grant(pool, "task:bob/git-init:1", user="max") == HTTPStatus.FORBIDDEN
+    pool.r.users.set_perms("max", ["content"])
+    assert _page(manager, pool.url + _TERMINAL_SETTINGS)[0] == HTTPStatus.OK
+    req = urllib.request.Request(pool.url + _TERMINAL_SETTINGS, method="PUT",  # noqa: S310
+                                 headers={"Content-Type": "application/json"},
+                                 data=b'{"key":"task:bob/git-init:1"}')
+    with manager.open(req, timeout=5) as response:
+        assert response.status == HTTPStatus.OK
+    rows = pool.call("GET", "/catalog?course=bob/linux", "kid")[1]["catalog"]
+    assert rows[0]["web_run"] is True
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+def test_docker_lesson_is_local_even_in_an_allowed_course(pool: _Courses) -> None:
+    ref = "bob/compose-health:1"
+    pool.push("bob/compose-health", "1", image="two", task="t2")
+    pool.call("POST", "/courses/bob/linux/tasks", "bob", {"repo": "bob/compose-health", "tag": "1"})
+    assert _grant(pool, _linux_key(pool)) == HTTPStatus.OK
+    kid = _browser(pool, "kid")
+    path = f"/c/bob/linux/terminal/{ref}/"
+    assert _page(kid, pool.url + path + "token")[0] == HTTPStatus.NOT_FOUND
+    assert path not in _page(kid, pool.url + "/c/bob/linux")[1]
+    assert _grant(pool, "task:" + ref) == HTTPStatus.BAD_REQUEST
+    rows = pool.call("GET", "/catalog?course=bob/linux", "kid")[1]["catalog"]
+    assert {row["ref"]: row["web_run"] for row in rows} == {"bob/git-init:1": True, ref: False}
+
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("registry", [True], indirect=True)
+def test_docker_course_cannot_use_an_allowed_task(pool: _Courses) -> None:
+    pool.call("POST", "/courses", "bunnyton", {"name": "docker"})
+    course = pool.call("GET", "/courses/bunnyton/docker", "bunnyton")[1]
+    pool.call("POST", "/courses/bunnyton/docker/tasks", "bunnyton", {"repo": "bob/git-init", "tag": "1"})
+    assert _grant(pool, "task:bob/git-init:1") == HTTPStatus.OK
+    kid = _browser(pool, "kid")
+    path = "/c/bunnyton/docker/terminal/bob/git-init:1/"
+    assert _page(kid, pool.url + path + "token")[0] == HTTPStatus.NOT_FOUND
+    assert _grant(pool, "course:" + course["id"]) == HTTPStatus.BAD_REQUEST
+
+
 @pytest.mark.tier1
 def test_course_terminal_disabled_without_flag(pool: _Courses, monkeypatch: pytest.MonkeyPatch) -> None:
     path = "/c/bob/linux/terminal/bob/git-init:1/"
     monkeypatch.setenv("HASHPASS_WEB_TERMINAL", "1")
+    assert _TERMINAL_SETTINGS in _page(_browser(pool, "bunnyton"), pool.url + "/web/settings")[1]
+    assert _grant(pool, "task:bob/git-init:1") == HTTPStatus.OK
     detail = _page(_browser(pool, "kid"), pool.url + "/web/image/bob/git-init:1")[1]
+    rows = pool.call("GET", "/catalog?course=bob/linux", "kid")[1]["catalog"]
+    assert rows[0]["web_run"] is False
     assert path not in detail and "У себя в терминале" in detail
     assert "hashpass run bob/git-init:1</code>" in detail
     assert path not in _page(_browser(pool, "kid"), pool.url + "/?type=tasks")[1]
@@ -305,6 +438,7 @@ def test_course_terminal_disabled_without_flag(pool: _Courses, monkeypatch: pyte
 @pytest.mark.tier1
 @pytest.mark.parametrize("registry", [True], indirect=True)
 def test_course_terminal_follows_task_access(pool: _Courses) -> None:
+    assert _grant(pool, _linux_key(pool)) == HTTPStatus.OK
     path = "/c/bob/linux/terminal/bob/git-init:1/"
     for user in ("kid", "max"):
         html = _page(_browser(pool, user), f"{pool.url}/c/bob/linux")[1]
@@ -327,6 +461,7 @@ def test_course_terminal_follows_task_access(pool: _Courses) -> None:
 @pytest.mark.tier1
 @pytest.mark.parametrize("registry", [True], indirect=True)
 def test_home_card_launches_an_accessible_course(pool: _Courses) -> None:
+    assert _grant(pool, "task:bob/git-init:1") == HTTPStatus.OK
     public = "/c/bob/linux/terminal/bob/git-init:1/"
     guest = _browser(pool, None)
     kid = _browser(pool, "kid")
@@ -349,6 +484,7 @@ def test_home_card_launches_an_accessible_course(pool: _Courses) -> None:
 @pytest.mark.tier1
 @pytest.mark.parametrize("registry", [True], indirect=True)
 def test_task_page_offers_the_revision_it_displays(pool: _Courses) -> None:
+    assert _grant(pool, "task:bob/git-init:1") == HTTPStatus.OK
     kid = _browser(pool, "kid")
     pool.push("bob/git-init", "1", image="two", task="t2")
     old = _page(kid, pool.url + "/web/image/bob/git-init:1_v1")[1]
@@ -363,6 +499,7 @@ def test_task_page_offers_the_revision_it_displays(pool: _Courses) -> None:
 @pytest.mark.parametrize(("error", "reason"), [(FileNotFoundError(2, "missing", "ttyd"), "missing"),
                                                (OSError("socket not ready"), "startup")])
 def test_terminal_startup_failure(pool: _Courses, monkeypatch: pytest.MonkeyPatch, error: OSError, reason: str) -> None:
+    assert _grant(pool, "task:bob/git-init:1") == HTTPStatus.OK
     def failed_index() -> bytes:
         raise error
 

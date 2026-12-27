@@ -1,23 +1,20 @@
 #!/bin/sh
 # Проверка живого магазина (выполняется в работающей консоли).
 # shop three | replicas | networks
-dir=/home/student/shop
-fronts() { docker ps -q --filter label=com.docker.compose.service=shopfront; }
+dir="$HP_WORKDIR/shop"
+fronts() { docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter label=com.docker.compose.service=shopfront; }
 three_pages() {
     replicas=$(fronts)
     [ "$(printf '%s\n' "$replicas" | wc -l)" -eq 3 ] || return 1
-    expected=$(docker inspect -f '{{.Config.Hostname}}' $replicas | sort -u)
-    [ "$(printf '%s\n' "$expected" | wc -l)" -eq 3 ] || return 1
-    for delay in 0 1 1 1; do
-        sleep "$delay"
-        actual=$(
-            for p in 8081 8082 8083; do
-                curl -fs "http://127.0.0.1:$p/" | grep -q '42 шт\.' || exit 1
-                curl -fs "http://127.0.0.1:$p/replica.txt" || exit 1
-            done
-        ) && [ "$(printf '%s\n' "$actual" | sort -u)" = "$expected" ] && return 0
+    ports=$(docker inspect -f '{{with index .NetworkSettings.Ports "80/tcp"}}{{(index . 0).HostPort}}{{end}}' $replicas | sort -n)
+    [ "$ports" = "$(printf '%s\n' 8081 8082 8083)" ] || return 1
+    for p in $ports; do
+        for delay in 0 1 1 1; do
+            sleep "$delay"
+            page=$(curl -fs "http://127.0.0.1:$p/") && printf '%s' "$page" | grep -q '42 шт\.' && break
+        done
+        printf '%s' "$page" | grep -q '42 шт\.' || return 1
     done
-    return 1
 }
 nets() { docker inspect -f '{{range $n, $v := .NetworkSettings.Networks}}{{$n}}{{println}}{{end}}' "$1" | sed '/^$/d'; }
 internal() { [ "$(docker network inspect -f '{{.Internal}}' "$1")" = true ]; }
@@ -26,7 +23,7 @@ three)    three_pages ;;
 replicas) three_pages && (cd "$dir" && docker compose config) | grep -qE '^\s*replicas: 3$' ;;
 networks)
     three_pages || exit 1
-    s=$(docker ps -q --filter label=com.docker.compose.service=stock | head -1)
+    s=$(docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter label=com.docker.compose.service=stock | head -1)
     [ -n "$s" ] && [ "$(nets "$s" | wc -l)" -eq 1 ] || exit 1
     private=$(nets "$s")
     internal "$private" || exit 1

@@ -1,0 +1,21 @@
+image docker-install:1
+
+run mkdir -p /usr/local/share/hp-docker && touch /usr/local/share/hp-docker/host-course
+
+read brief.md
+
+stage
+  say "Установи Docker Engine на свой Linux-компьютер и проверь из своей учётной записи, что клиент видит работающий локальный сервер"
+  solve docker version
+  accept cmd "docker version" ok
+  check live docker version --format '{{range .Server.Components}}{{println .Name}}{{end}}' | grep -Fxq Engine
+  on pass say "Клиент получил версию сервера. Теперь он может отправлять ему команды для работы с контейнерами."
+  hint output "permission denied" say "Проверь, применились ли права твоего пользователя на сокет Docker после нового входа."
+  hint output "Cannot connect" say "Что показывает состояние службы Docker на этой машине?"
+
+stage
+  say "Установи плагин Docker Compose и выведи его версию"
+  solve docker compose version
+  accept cmd "docker compose version" ok
+  check live docker compose version
+  on pass say "Compose доступен как подкоманда Docker. В следующих заданиях он будет поднимать несколько сервисов из одного файла."

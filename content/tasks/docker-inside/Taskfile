@@ -1,26 +1,19 @@
 # docker-inside — контейнер не виртуальная машина: ядро в контейнере alpine то же, что у машины
 # (uname -r) → контейнер nap со sleep 1000 в фоне виден среди процессов машины (когда он найден —
 # доза namespaces.md: как процесс машины оказывается в своём мире) → тот же процесс внутри
-# контейнера — PID 1. Контейнеры живут только в работающей консоли — check live.
-# Продолжает docker-multistage: оттуда Docker и образы.
+# контейнера — PID 1.
+# Продолжает docker-multistage: оттуда учебные образы.
 
 image docker-inside:1
 from docker-multistage:1
 
-# от docker-multistage наследуются Docker и образы; его сайт здесь не нужен
+# от docker-multistage наследуются учебные образы; его сайт здесь не нужен
 run rm -rf /home/student/recipes
 
 hidden hp
 
 settings
   pager on
-
-# Сервисы — только в фоне: без -d сервер в контейнере занимает консоль навсегда (busybox httpd
-# и sleep первым процессом контейнера не слышат Ctrl+C). Отказ консоли — до того, как она зависнет.
-block docker match "^(sudo +)?docker +(container +)?run( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* +(([^ ]*/)?(wiki|stock|shopfront|billing|site|redis|registry|thumbs|cruncher|pinger|files|orders-db|orders-app|blog)(:[^ ]*)? *$|(alpine|busybox)(:[^ ]*)? +(sleep|tail|httpd|ping|nc)( |$))" say "Без -d сервис займёт консоль: он работает, пока его не остановят, и командная строка не вернётся. Запусти его в фоне — ключ -d."
-block docker match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker-compose match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker match "^(sudo +)?docker +(container +)?(attach|start +([^ ]+ +)*(-a|--attach|-[a-zA-Z]*a[a-zA-Z]*)( |$))" say "Так консоль подключится к работающему сервису, и вернуть её будет нечем. Что он пишет, покажет docker logs."
 
 say "Начальник спрашивает: «Docker — это же виртуалка? Сколько памяти ей выделить?» Пора разобраться, что такое контейнер на самом деле."
 read brief.md
@@ -35,25 +28,31 @@ stage
   hint tries 5 say "Версию ядра печатает uname с ключом — какой, расскажет uname --help. А запустить её надо в контейнере."
 
 stage
-  say "Запусти в фоне контейнер nap из alpine, который просто спит — sleep 1000, — и найди этот sleep среди процессов машины"
+  say "Запусти в фоне контейнер hp-nap из alpine, который просто спит — sleep 1000, — и найди этот sleep среди процессов машины"
   solve:
-    docker run -d --name nap alpine sleep 1000
+    docker run -d --name hp-nap alpine sleep 1000
     ps aux
   accept output "sleep 1000"
-  check live [ "$(docker inspect -f '{{.State.Running}}' nap 2>/dev/null)" = true ]
+  check live [ "$(docker inspect -f '{{.State.Running}}' hp-nap 2>/dev/null)" = true ]
   neutral ls cat pwd cd
   on pass read namespaces.md
-  hint output "is already in use" say "Имя nap уже занято. docker ps -a — и убери старый."
+  hint output "is already in use" say "Имя hp-nap уже занято. Проверь по docker ps -a, остался ли контейнер от твоей прошлой попытки."
   hint tries 5 say "Список всех процессов машины ты уже умеешь выводить — с ключами, которые показывают и чужие процессы."
 
 stage
-  say "Узнай, каким номером (PID) этот же sleep видит себя внутри контейнера nap"
-  solve docker exec nap ps
+  say "Узнай, каким номером (PID) этот же sleep видит себя внутри контейнера hp-nap"
+  solve docker exec hp-nap ps
   accept cmd "docker exec" ok
   accept output "(?m)^\s*1\s+\S+\s+.*sleep 1000"
   neutral ls cat pwd cd
   on pass say "Снаружи — большой номер среди сотен процессов, внутри — PID 1, первый и единственный. Один процесс, два номера: это пространство имён PID."
-  hint output "is not running" say "Контейнер nap уже не работает. Запусти его снова, как в прошлом шаге."
+  hint output "is not running" say "Контейнер hp-nap уже не работает. Запусти его снова, как в прошлом шаге."
   hint tries 5 say "Выполнить команду внутри работающего контейнера ты умеешь с docker-debug. А список процессов — ps."
+
+stage
+  say "Удали учебный контейнер hp-nap"
+  solve docker rm -fv hp-nap
+  check live ! docker container inspect hp-nap >/dev/null 2>&1
+  on pass say "Контейнеры удалены, образы остались на машине."
 
 exec finale

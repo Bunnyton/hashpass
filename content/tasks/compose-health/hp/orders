@@ -1,7 +1,7 @@
 #!/bin/sh
 # Проверка живого сервиса заказов (выполняется в работающей консоли).
 # orders healthy | restart
-svc() { docker ps -aq --filter "label=com.docker.compose.service=$1" | head -1; }
+svc() { docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter "label=com.docker.compose.service=$1" | head -1; }
 page() { curl -fs http://127.0.0.1:8095/ | grep -q 'принимаем'; }
 running() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
 restarts() { docker inspect -f '{{.RestartCount}}' "$1"; }
@@ -10,7 +10,8 @@ d=$(svc db) a=$(svc app)
 case "$1" in
 healthy)
     [ "$(docker inspect -f '{{.State.Health.Status}}' "$d" 2>/dev/null)" = healthy ] &&
-    docker inspect -f '{{index .Config.Labels "com.docker.compose.depends_on"}}' "$a" | grep -q 'db:service_healthy' &&
+    docker compose -f "$HP_WORKDIR/orders/compose.yaml" config --format json |
+        python3 -c 'import json, sys; deps = json.load(sys.stdin)["services"]["app"].get("depends_on", {}); sys.exit(deps.get("db", {}).get("condition") != "service_healthy")' &&
     running "$a" && page ;;
 restart)
     case "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$a")" in

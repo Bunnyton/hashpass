@@ -1,66 +1,66 @@
 # docker-registry — свой реестр образов: registry:2 на порту 5000 → образ stock отправлен в него
 # с меткой 1.0 (имя с адресом реестра; доза registry.md, когда docker полез на docker.io) →
 # у себя stock удалён, склад запускается прямо из реестра. Так доставляют образ на сервер:
-# собрали — отправили — сервер забрал. Контейнеры живут только в работающей консоли — check
-# live. Продолжает docker-multistage: оттуда Docker и образы.
+# собрали — отправили — сервер забрал. Продолжает docker-multistage: оттуда учебные образы.
 
 image docker-registry:1
 from docker-multistage:1
 
-# от docker-multistage наследуются Docker и образы; его сайт здесь не нужен
+# от docker-multistage наследуются учебные образы; его сайт здесь не нужен
 run rm -rf /home/student/recipes
 # data: образ registry:2 с машины автора: docker save registry:2 | gzip -9 > data/registry.tar.gz
-copy data/localhost.conf /etc/containers/registries.conf.d/localhost.conf
 copy data/registry.tar.gz /usr/local/share/hp-docker/images/registry.tar.gz
-run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/registry.tar.gz registry:2 docker://docker.io/library/registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+copy data/arm64 /var/tmp/hp-arm-images
+run if [ "$(dpkg --print-architecture)" = arm64 ]; then cp /var/tmp/hp-arm-images/*.tar.gz /usr/local/share/hp-docker/images/; fi && rm -rf /var/tmp/hp-arm-images
 
 hidden hp
 
 settings
   pager on
 
-# Сервисы — только в фоне: без -d сервер в контейнере занимает консоль навсегда (busybox httpd
-# и sleep первым процессом контейнера не слышат Ctrl+C). Отказ консоли — до того, как она зависнет.
-block docker match "^(sudo +)?docker +(container +)?run( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* +(([^ ]*/)?(wiki|stock|shopfront|billing|site|redis|registry|thumbs|cruncher|pinger|files|orders-db|orders-app|blog)(:[^ ]*)? *$|(alpine|busybox)(:[^ ]*)? +(sleep|tail|httpd|ping|nc)( |$))" say "Без -d сервис займёт консоль: он работает, пока его не остановят, и командная строка не вернётся. Запусти его в фоне — ключ -d."
-block docker match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker-compose match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker match "^(sudo +)?docker +(container +)?(attach|start +([^ ]+ +)*(-a|--attach|-[a-zA-Z]*a[a-zA-Z]*)( |$))" say "Так консоль подключится к работающему сервису, и вернуть её будет нечем. Что он пишет, покажет docker logs."
-
-say "Новый склад «Пельменя» собран в образ stock. Docker Hub отсюда недоступен, а образ нужен на сервере. Значит, будет свой Docker Hub."
+say "Новый склад «Пельменя» собран в образ stock. Команда хочет хранить свои образы у себя. Значит, будет свой Docker Hub."
 read brief.md
 
 stage
-  say "Подними свой реестр образов: контейнер из образа registry:2 в фоне, на порту 5000 машины"
-  solve docker run -d --name registry -p 5000:5000 registry:2
-  check live curl -fs http://127.0.0.1:5000/v2/ >/dev/null
+  say "Подними свой реестр образов: контейнер hp-registry из образа registry:2 в фоне, на порту 5000 только для этой машины"
+  solve docker run -d --name hp-registry -p 127.0.0.1:5000:5000 registry:2
+  check live [ "$(docker port hp-registry 5000/tcp)" = 127.0.0.1:5000 ] && curl -fs http://127.0.0.1:5000/v2/ >/dev/null
   neutral ls cat pwd cd
   on pass say "Реестр отвечает на http://localhost:5000/v2/ — у него HTTP-интерфейс, как у Docker Hub. Пока он пуст."
   hint output "port is already allocated" say "Порт 5000 машины уже занят. Чем? docker ps."
   hint tries 5 say "Реестр внутри контейнера слушает порт 5000. Как пробросить порт наружу — ты знаешь."
 
 stage
-  say "Отправь в свой реестр образ stock под тем же именем и с меткой 1.0"
+  say "Отправь в свой реестр образ stock в репозиторий hp-course/stock с меткой 1.0"
   solve:
-    docker tag stock localhost:5000/stock:1.0
-    docker push localhost:5000/stock:1.0
-  check live curl -fs http://127.0.0.1:5000/v2/stock/tags/list | grep -q '"1.0"'
+    docker tag stock localhost:5000/hp-course/stock:1.0
+    docker push localhost:5000/hp-course/stock:1.0
+  check live curl -fs http://127.0.0.1:5000/v2/hp-course/stock/tags/list | grep -q '"1.0"'
   neutral ls cat pwd cd
-  on pass say "Список меток в реестре: curl http://localhost:5000/v2/stock/tags/list. Через месяц там будут 1.0, 1.1, 2.0 — и вернуться к любой версии можно за минуту."
+  on pass say "Список меток в реестре: curl http://localhost:5000/v2/hp-course/stock/tags/list. Через месяц там будут 1.0, 1.1, 2.0 — и вернуться к любой версии можно за минуту."
   hint output "docker.io" read registry.md
   hint output "does not exist locally" say "Образа с таким именем у тебя нет. docker images — какие имена есть? Новое имя образу даёт docker tag."
   hint tries 5 say "Что docker images показывает в колонках REPOSITORY и TAG? Куда, по имени, docker будет отправлять образ?"
 
 stage
-  say "Удали у себя образ stock — все его имена — и запусти склад в фоне прямо из своего реестра"
+  say "Удали у себя образ stock — все его имена — и запусти склад под именем hp-registry-stock в фоне прямо из своего реестра"
   solve:
-    docker rmi stock localhost:5000/stock:1.0
-    docker run -d localhost:5000/stock:1.0
+    docker rmi stock localhost:5000/hp-course/stock:1.0
+    docker run -d --name hp-registry-stock localhost:5000/hp-course/stock:1.0
   on enter read rmi.md
-  check live ! docker image inspect stock >/dev/null 2>&1 && docker ps --format '{{.Image}}' | grep -qx 'localhost:5000/stock:1.0'
+  check live ! docker image inspect stock >/dev/null 2>&1 && [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' hp-registry-stock)" = 'true localhost:5000/hp-course/stock:1.0' ]
   neutral ls cat pwd cd
   on pass say "Образ скачался из твоего реестра. Так и выкатывают: сборка отправляет образ в реестр, сервер делает docker pull — и никто не копирует файлы руками."
   hint output "image is being used" say "Образ ещё нужен какому-то контейнеру. docker ps -a — кто его держит?"
   hint output "Unable to find image" say "Имя образа включает адрес реестра — без него docker ищет на docker.io."
   hint tries 5 say "Что осталось в docker images? У одного образа может быть несколько имён — удалить нужно все."
+
+stage
+  say "Удали учебные контейнеры hp-registry, hp-registry-stock и локальную копию образа из реестра"
+  solve:
+    docker rm -fv hp-registry hp-registry-stock
+    docker rmi localhost:5000/hp-course/stock:1.0
+  check live ! docker container inspect hp-registry >/dev/null 2>&1 && ! docker container inspect hp-registry-stock >/dev/null 2>&1 && ! docker image inspect localhost:5000/hp-course/stock:1.0 >/dev/null 2>&1
+  on pass say "Учебный реестр остановлен, его порт снова свободен."
 
 exec finale

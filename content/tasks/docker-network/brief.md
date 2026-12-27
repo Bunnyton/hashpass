@@ -14,3 +14,5 @@
    разовой проверки — то что нужно.
 
     docker run --rm busybox wget -qO- http://example.com/
+
+При подключении контейнера к сети параметр `--alias` задаёт дополнительное DNS-имя. Например, `docker network connect --alias db app-net my-db` делает контейнер my-db доступным в сети app-net по имени db.

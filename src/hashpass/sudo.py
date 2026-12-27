@@ -2,13 +2,8 @@
 Get sudo up front, in the plain terminal, before anything runs `sudo` with captured output.
 
 hashpass calls `sudo tar/rsync/systemd-nspawn/machinectl` with captured output -- in the TUI
-also from a background download thread, and a Podman console asks its ports over `machinectl
-shell` every few seconds while the student types. Without a cached sudo credential the password
-prompt then lands under the full-screen UI (or nowhere) and the run just hangs; under a running
-console it is worse: sudo reads the password from the very terminal the student types into, and
-their keystrokes disappear into the invisible prompt («нажатие срабатывает с 10-15 раза»,
-2026-12-22). So the student CLI asks ONCE at start (`sudo -v`, a normal visible prompt) and
-keeps the credential fresh while it runs.
+also from a background download thread. Ask for sudo once in the plain terminal and keep the
+credential fresh so a password prompt cannot consume input inside a running console.
 """
 import os
 import shutil
@@ -34,10 +29,7 @@ def _ready() -> bool:
     Whether sudo asks nothing from now on.
 
     A credential covers every command; without one, each command a run calls in the background
-    must be passwordless on its own. `systemd-nspawn` alone was taken for enough (until
-    2026-12-22): a passwordless nspawn with no credential for `machinectl` started every Podman
-    console, and its port session then asked its question under the student's console. Only the
-    password asked here, in the plain terminal, covers that.
+    must be passwordless on its own.
     """
     return _quiet(_CREDENTIAL) or all(_quiet(probe) for probe in _PROBES)
 
@@ -45,8 +37,8 @@ def _ready() -> bool:
 def _say_what_is_missing(write: Callable[[str], object]) -> None:
     """No credential: the tasks themselves will not run, or only the part beyond nspawn."""
     if _quiet(_PROBES[0]):     # `systemd-nspawn` is passwordless on its own
-        write("\x1b[33m⚠ machinectl без пароля недоступен — задания запустятся, но порты Docker-заданий "
-              "на компьютере не откроются и проверки живой системы не сработают\x1b[0m\n")
+        write("\x1b[33m⚠ machinectl без пароля недоступен — задания запустятся, но проверки внутри "
+              "учебных машин могут быть недоступны\x1b[0m\n")
     else:
         write("\x1b[33m⚠ sudo не получен — каталог открою, но задания запускаться не будут\x1b[0m\n")
 

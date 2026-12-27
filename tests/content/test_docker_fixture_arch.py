@@ -1,10 +1,9 @@
 """
 Check the bundled Docker payloads offline.
 
-Set HASHPASS_DOCKER_FIXTURES_ARM64 to the directory of rebuilt ARM64 archives.
+The same lesson tags are available offline on each supported architecture.
 """
 import json
-import os
 import tarfile
 from pathlib import Path
 
@@ -12,7 +11,7 @@ import pytest
 
 TASKS = Path(__file__).resolve().parents[2] / "content" / "tasks"
 ARCHIVES = sorted(p for task in [*TASKS.glob("docker-*"), *TASKS.glob("compose-*")]
-                  for p in task.rglob("*.tar.gz"))
+                  for p in task.rglob("*.tar.gz") if "arm64" not in p.parts)
 
 
 def _check_archive(path: Path, architecture: str) -> None:
@@ -40,8 +39,8 @@ def test_vendored_docker_image(source: Path):
     _check_archive(source, "amd64")
 
 
-@pytest.mark.tier2
-@pytest.mark.skipif(not os.getenv("HASHPASS_DOCKER_FIXTURES_ARM64"), reason="no rebuilt ARM64 Docker archives")
+@pytest.mark.tier1
 @pytest.mark.parametrize("source", ARCHIVES, ids=lambda path: path.stem)
-def test_rebuilt_arm64_docker_image(source: Path):
-    _check_archive(Path(os.environ["HASHPASS_DOCKER_FIXTURES_ARM64"]) / source.name, "arm64")
+def test_vendored_arm64_docker_image(source: Path):
+    arm = TASKS / source.relative_to(TASKS).parts[0] / "data/arm64" / source.name
+    _check_archive(arm, "arm64")

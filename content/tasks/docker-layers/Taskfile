@@ -2,7 +2,7 @@
 # ~20 секунд) → поправить цену и пересобрать (снова 20 секунд: COPY . стоит выше RUN; доза
 # cache.md на этом месте) → переставить Dockerfile так, чтобы правка цен собиралась из кэша.
 # Продолжает docker-build; образы busybox и wiki уже в машине, сеть сборке не нужна.
-# Последний шаг проверяет пробная сборка: копия ~/shop с новой строкой в prices.txt должна
+# Последний шаг проверяет пробная сборка: копия ./shop с новой строкой в prices.txt должна
 # собраться без установки библиотек (в выводе нет «ставлю») и показать новую строку.
 
 image docker-layers:1
@@ -17,13 +17,6 @@ hidden hp
 settings
   pager on
 
-# Сервисы — только в фоне: без -d сервер в контейнере занимает консоль навсегда (busybox httpd
-# и sleep первым процессом контейнера не слышат Ctrl+C). Отказ консоли — до того, как она зависнет.
-block docker match "^(sudo +)?docker +(container +)?run( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* +(([^ ]*/)?(wiki|stock|shopfront|billing|site|redis|registry|thumbs|cruncher|pinger|files|orders-db|orders-app|blog)(:[^ ]*)? *$|(alpine|busybox)(:[^ ]*)? +(sleep|tail|httpd|ping|nc)( |$))" say "Без -d сервис займёт консоль: он работает, пока его не остановят, и командная строка не вернётся. Запусти его в фоне — ключ -d."
-block docker match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker-compose match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker match "^(sudo +)?docker +(container +)?(attach|start +([^ ]+ +)*(-a|--attach|-[a-zA-Z]*a[a-zA-Z]*)( |$))" say "Так консоль подключится к работающему сервису, и вернуть её будет нечем. Что он пишет, покажет docker logs."
-
 say "Лавка «У дома» показывает прайс из контейнера. Сборка у неё почему-то идёт почти полминуты."
 read brief.md
 
@@ -32,7 +25,6 @@ stage
   solve docker history wiki
   accept cmd "docker history" ok
   accept cmd "docker image history" ok
-  # BuildKit records the source path; Buildah records a digest for the copied directory.
   accept output "COPY (www /www|dir:[0-9a-f]+)"
   accept output "CMD .*httpd"
   neutral ls cat pwd cd
@@ -41,39 +33,39 @@ stage
   hint tries 5 say "Команда та же, что в теории, — только с именем wiki."
 
 stage
-  say "Собери из ~/shop образ shop и посмотри прайс"
+  say "Собери из ./shop образ hp-course/shop и посмотри прайс"
   solve:
-    docker build -t shop /home/student/shop
-    docker run --rm shop
+    docker build -t hp-course/shop "$HP_WORKDIR/shop"
+    docker run --rm hp-course/shop
   accept cmd "docker run" ok
   accept output "Лавка «У дома»"
-  check live docker image inspect shop
+  check live docker image inspect hp-course/shop
   neutral ls cat pwd cd
   on pass say "Запомни, сколько шла сборка. Почти всё время ушло на установку библиотек."
   hint output "Unable to find image" say "Сначала образ надо собрать — так же, как greeter."
   hint tries 5 say "docker build -t, имя и каталог с Dockerfile; потом docker run с этим именем."
 
 stage
-  say "Молоко стоит 89, а не 98. Исправь цену в ~/shop/prices.txt — и чтобы образ shop показывал новую"
+  say "Молоко стоит 89, а не 98. Исправь цену в ./shop/prices.txt — и чтобы образ hp-course/shop показывал новую"
   solve:
-    sed -i 's/^Молоко;98$/Молоко;89/' /home/student/shop/prices.txt
-    docker build -t shop /home/student/shop
-    docker run --rm shop
+    sed -i 's/^Молоко;98$/Молоко;89/' "$HP_WORKDIR/shop/prices.txt"
+    docker build -t hp-course/shop "$HP_WORKDIR/shop"
+    docker run --rm hp-course/shop
   accept cmd "docker run" ok
   accept output "Молоко — 89"
-  check live docker run --rm shop | grep -q "Молоко — 89"
+  check live docker run --rm hp-course/shop | grep -q "Молоко — 89"
   neutral ls cat pwd cd
   on pass read cache.md
   hint output "Молоко — 98" say "Образ — снимок: правка файла попадёт в него только после сборки."
-  hint tries 5 say "Поправь строку с молоком в prices.txt, пересобери shop и запусти."
+  hint tries 5 say "Поправь строку с молоком в prices.txt, пересобери hp-course/shop и запусти."
 
 stage
-  say "Переставь инструкции в ~/shop/Dockerfile так, чтобы после правки цен образ собирался за пару секунд"
+  say "Переставь инструкции в ./shop/Dockerfile так, чтобы после правки цен образ собирался за пару секунд"
   solve:
-    printf '%s\n' 'FROM busybox' 'COPY deps.txt install-deps.sh /app/' 'RUN sh /app/install-deps.sh' 'COPY . /app' 'CMD ["sh", "/app/app.sh"]' > /home/student/shop/Dockerfile
-    docker build -t shop /home/student/shop
+    printf '%s\n' 'FROM busybox' 'COPY deps.txt install-deps.sh /app/' 'RUN sh /app/install-deps.sh' 'COPY . /app' 'CMD ["sh", "/app/app.sh"]' > "$HP_WORKDIR/shop/Dockerfile"
+    docker build -t hp-course/shop "$HP_WORKDIR/shop"
   accept cmd "docker build" ok
-  check live d=$(mktemp -d) && cp -a /home/student/shop/. "$d" && echo "Проверка;1" >> "$d/prices.txt" && out=$(docker build -t shop-probe "$d" 2>&1) && docker run --rm shop-probe | grep -q "Проверка" && ! printf '%s' "$out" | grep -q "ставлю"; rc=$?; docker rmi -f shop-probe >/dev/null 2>&1; rm -rf "$d"; exit $rc
+  check live d=$(mktemp -d) && cp -a "$HP_WORKDIR/shop/." "$d" && echo "Проверка;1" >> "$d/prices.txt" && out=$(docker build --progress=plain -t "hp-shop-probe-$$" "$d" 2>&1) && docker run --rm "hp-shop-probe-$$" | grep -q "Проверка" && ! printf '%s' "$out" | grep -q "ставлю"; rc=$?; docker rmi -f "hp-shop-probe-$$" >/dev/null 2>&1; rm -rf "$d"; exit $rc
   neutral ls cat pwd cd vim vi nano
   on pass say "Теперь правка цен — пара секунд: библиотеки лежат в слое, который не меняется."
   hint output "ставлю" say "Библиотеки опять ставились. Сразу после перестановки так и будет — кэша для нового порядка ещё нет: поправь цену и собери снова. А если Dockerfile прежний — что в нём стоит выше RUN?"

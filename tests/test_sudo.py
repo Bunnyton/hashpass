@@ -72,6 +72,7 @@ def test_failed_password_names_what_a_passwordless_nspawn_still_lacks(monkeypatc
     out: list[str] = []
     assert sudo.ensure_sudo(out.append) is False
     said = "".join(out)
+    assert "Docker" not in said
     assert "machinectl без пароля недоступен" in said and "задания запустятся" in said
     assert "задания запускаться не будут" not in said
 

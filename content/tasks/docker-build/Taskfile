@@ -15,31 +15,24 @@ hidden hp
 settings
   pager on
 
-# Сервисы — только в фоне: без -d сервер в контейнере занимает консоль навсегда (busybox httpd
-# и sleep первым процессом контейнера не слышат Ctrl+C). Отказ консоли — до того, как она зависнет.
-block docker match "^(sudo +)?docker +(container +)?run( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* +(([^ ]*/)?(wiki|stock|shopfront|billing|site|redis|registry|thumbs|cruncher|pinger|files|orders-db|orders-app|blog)(:[^ ]*)? *$|(alpine|busybox)(:[^ ]*)? +(sleep|tail|httpd|ping|nc)( |$))" say "Без -d сервис займёт консоль: он работает, пока его не остановят, и командная строка не вернётся. Запусти его в фоне — ключ -d."
-block docker match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker-compose match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker match "^(sudo +)?docker +(container +)?(attach|start +([^ ]+ +)*(-a|--attach|-[a-zA-Z]*a[a-zA-Z]*)( |$))" say "Так консоль подключится к работающему сервису, и вернуть её будет нечем. Что он пишет, покажет docker logs."
-
-say "Чужие образы ты запускать умеешь. Пора собрать свой — рецепт уже лежит в ~/greeter."
+say "Чужие образы ты запускать умеешь. Пора собрать свой — рецепт уже лежит в ./greeter."
 read brief.md
 
 stage
-  say "Собери из ~/greeter образ с именем greeter"
-  solve docker build -t greeter /home/student/greeter
-  check live docker image inspect greeter
+  say "Собери из ./greeter образ с именем hp-course/greeter"
+  solve docker build -t hp-course/greeter "$HP_WORKDIR/greeter"
+  check live docker image inspect hp-course/greeter
   neutral ls cat pwd cd
   on pass say "Каждая инструкция Dockerfile — слой образа. Собери ещё раз: ничего не поменялось — слои возьмутся из кэша."
   hint output "requires 1 argument" say "docker build ждёт последним аргументом каталог, в котором лежит Dockerfile."
   hint output "requires exactly 1 argument" say "docker build ждёт последним аргументом каталог, в котором лежит Dockerfile."
   hint output "Dockerfile: no such file" say "В каталоге, который ты дал docker build, нет Dockerfile. А где он лежит?"
   hint output "invalid reference format" say "Имя образа — строчными буквами, без пробелов."
-  hint tries 5 say "Загляни в ~/greeter: что там лежит и что написано в Dockerfile?"
+  hint tries 5 say "Загляни в ./greeter: что там лежит и что написано в Dockerfile?"
 
 stage
   say "Запусти контейнер из своего образа"
-  solve docker run greeter
+  solve docker run --rm hp-course/greeter
   accept cmd "docker run" ok
   accept output "Hello, world"
   neutral ls cat pwd cd
@@ -47,19 +40,19 @@ stage
   hint tries 5 say "Запускают образ так же, как alpine и wiki, — по имени."
 
 stage
-  say "Пусть сам образ greeter здоровается не с миром, а с hashpass — по обычному docker run greeter"
+  say "Пусть сам образ hp-course/greeter здоровается не с миром, а с hashpass — по обычному docker run hp-course/greeter"
   solve:
-    sed -i 's/name="world"/name="hashpass"/' /home/student/greeter/greet.sh
-    docker build -t greeter /home/student/greeter
-    docker run greeter
+    sed -i 's/name="world"/name="hashpass"/' "$HP_WORKDIR/greeter/greet.sh"
+    docker build -t hp-course/greeter "$HP_WORKDIR/greeter"
+    docker run --rm hp-course/greeter
   accept cmd "docker run" ok
   accept output "Hello, hashpass"
-  check live docker run --rm greeter | grep -q "Hello, hashpass"
+  check live docker run --rm hp-course/greeter | grep -q "Hello, hashpass"
   neutral ls cat pwd cd
   on pass say "Тот же Dockerfile на любой машине соберёт тот же образ — поэтому его и кладут в репозиторий рядом с кодом."
   hint output "Hello, world" read rebuild.md
   hint output "executable file not found" say "После имени образа docker ждёт команду — её он выполнит вместо CMD. Программы hashpass в контейнере нет. С кем здороваться, решает greet.sh внутри образа."
-  hint output "Hello, hashpass" say "Так ты подменил команду на один запуск, а сам образ по-прежнему здоровается с миром — проверь: docker run greeter. Меняй программу, из которой собран образ."
+  hint output "Hello, hashpass" say "Так ты подменил команду на один запуск, а сам образ по-прежнему здоровается с миром — проверь: docker run hp-course/greeter. Меняй программу, из которой собран образ."
   hint tries 5 say "Кто именно здоровается — написано в greet.sh."
 
 exec finale

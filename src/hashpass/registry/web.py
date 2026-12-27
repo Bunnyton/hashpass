@@ -794,11 +794,12 @@ def render_profile(profile: dict, entries: list[dict], progress: dict[str, dict]
         rows=rows, passed=passed, total=len(entries), off_catalog=len(extra))
 
 
-def render_settings(*, tz: str, zones: list[str], error: str = "", done: str = "") -> str:
+def render_settings(*, tz: str, zones: list[str], error: str = "", done: str = "",
+                    manage_terminal: bool = False) -> str:
     """Render the viewer's settings: time zone (default -- the browser's) and password change."""
     return _env.get_template("password.html.j2").render(
         title="Настройки — hashpass", nav=True, active="/web/settings",
-        tz=tz, zones=zones, error=error, done=done, hint=_PW_HINT, now=time.time())
+        tz=tz, zones=zones, error=error, done=done, manage_terminal=manage_terminal, hint=_PW_HINT, now=time.time())
 
 
 def render_compare(name: str, old: str, new: str, files: list[dict]) -> str:

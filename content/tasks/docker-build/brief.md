@@ -24,7 +24,7 @@
 
 ## Сборка
 
-Собрать образ с именем `myapp` из каталога `~/project`, где лежит `Dockerfile`:
+Собрать образ с именем `myapp` из каталога `./project`, где лежит `Dockerfile`:
 
     docker build -t myapp ~/project
 

@@ -56,6 +56,7 @@ from hashpass.emulation import (
     failed_units,
     nspawn_emulation_args,
 )
+from hashpass.host_docker import HostLesson, is_docker_lesson, record_host_grader
 from hashpass.image.base import _base_version_current, build_base, runtime_stamp
 from hashpass.image.debian import prepare_debian_tar
 from hashpass.imagestore.store import ImageStore, did_you_mean, registry_key
@@ -1063,14 +1064,6 @@ def _grade_listeners(sockets: dict[Path, str | None] | None) -> tuple[int, list[
     return _LAB_PORT_BASE + secrets.randbelow(_LAB_PORT_SPAN), listeners
 
 
-def _note_command(request: str) -> None:
-    """Tell the port preview a command ran: a container with a published port is started by one."""
-    if request.startswith("cmd "):
-        from hashpass.runner.podman_network import command_ran  # noqa: PLC0415
-
-        command_ran()
-
-
 def _grade_server(session: object, router: _Router, clock: Callable[[], str],  # noqa: PLR0913, PLR0917
                   stop: threading.Event, readme: str | None,
                   history: list[dict[str, object]] | None = None,
@@ -1101,7 +1094,6 @@ def _grade_server(session: object, router: _Router, clock: Callable[[], str],  #
             if conn.family == socket.AF_INET:
                 conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # per-char, no Nagle
             request = _recv_request(conn)
-            _note_command(request)
             _handle_request(conn, request, session=session, router=router,
                             readme=readme, clock=clock, history=history, node=node)
 
@@ -1292,9 +1284,8 @@ def _sound_args(environ: Mapping[str, str]) -> list[str]:
     return args
 
 
-def _interactive_console(runner: object, *, user: str | None = None, sudo: bool = True,  # noqa: PLR0913
-                         grade_port: int | None = None, extra_args: list[str] | None = None,
-                         network_base: Path | None = None) -> None:
+def _interactive_console(runner: object, *, user: str | None = None, sudo: bool = True,
+                         grade_port: int | None = None, extra_args: list[str] | None = None) -> None:
     """
     Boot the student's machine in the FOREGROUND, on the real terminal; return once it powers off.
 
@@ -1311,9 +1302,6 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
     term, term_args = _console_term(Path(runner.rootfs), os.environ)
     argv = [*apparmor.nspawn_cmd(), "-b", "-q", "-M", machine, f"--setenv=TERM={term}", *term_args,
             *_sound_args(os.environ)]
-    if (Path(runner.rootfs) / "etc/systemd/system/hp-docker-host.service").is_file():
-        # Isolate the student's inotify quota and include the course's subordinate IDs.
-        argv += ["--private-users=0:165536", "--private-users-ownership=off"]
     if user:
         argv.append(f"--setenv=HP_USER={user}")
     argv.append(f"--setenv=HP_SUDO={'on' if sudo else 'off'}")
@@ -1331,9 +1319,7 @@ def _interactive_console(runner: object, *, user: str | None = None, sudo: bool 
     except (termios.error, ValueError, OSError):
         saved_tty = None
     try:
-        from hashpass.runner.podman_network import launch_console  # noqa: PLC0415
-
-        launch_console(argv, machine, network_base, grade_port)
+        subprocess.run(argv, check=False)
     finally:
         # SAFETY: nspawn leaves the terminal in raw mode and an interrupted/failed boot would
         # otherwise leave the shell "hung"; always restore it. And terminate the machine -- a
@@ -1380,31 +1366,12 @@ def _say_failed_under_emulation(rootfs: Path, *, keep: Path = _ARM_REPORT,
     sys.stderr.write(f"\x1b[2m  отчёт эмуляции: {keep} — пришлите его автору hashpass\x1b[0m\n")
 
 
-def _task_console_network(session: object, store: ImageStore, ref: str, base: Path,
-                          cleanup: contextlib.ExitStack) -> tuple[list[str], dict[Path, str | None] | None, Path | None, Path | None]:
-    """Choose the console's namespace, grading sockets and trusted helper base."""
-    from hashpass.lab.runtime import grade_dir  # noqa: PLC0415
-
-    lab = getattr(session, "lab", None)
-    if lab is not None:
-        return [], lab.sockets, None, None
-    if not (session.student.rootfs / "etc/systemd/system/hp-grade.service").is_file():
-        return [], None, None, None
-
-    # A task may pin its own guest base. Only HashPass's Debian base may run the
-    # network helper on the host network.
-    pinned = store.get(ref).base
-    if pinned:
-        name, _, version = pinned.rpartition(":")
-        if f"{name}:{parse_version(version)[0]}" != base_ref():
-            base = _local_base_layer(store)
-            if base is None:
-                msg = f"Для сети Podman требуется установленный образ {base_ref()}"
-                raise RuntimeError(msg)
-    directory = grade_dir()
-    cleanup.callback(shutil.rmtree, directory)
-    relay = directory / "console.sock"
-    return ["--private-network", f"--bind-ro={relay}:/run/hp-grade.sock"], {relay: None}, base, relay
+def _launch_task_console(session, host: HostLesson | None, port: int, extra: list[str]) -> None:
+    if host is not None:
+        host.console(port)
+    else:
+        _interactive_console(session.student, user=session.meta.settings.user,
+                             sudo=session.meta.settings.sudo, grade_port=port, extra_args=extra)
 
 
 def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR0913
@@ -1413,6 +1380,9 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
               pool: RemoteRegistry | None = None,
               history: list[dict[str, object]] | None = None, offline: bool = False) -> int:
     """Boot the task console; grade live, then report pass + command history via on_complete."""
+    if os.environ.get("HASHPASS_WEB_RUN") == "1" and is_docker_lesson(ref):
+        msg = "Задания Docker доступны только при локальном запуске."
+        raise RuntimeError(msg)
     # Unique workdir per run: a fresh overlay each session (no stale files -> no false
     # auto-pass) and no clash with a machine leaked by a previous run on a reused path.
     workdir = env.work / "run" / uuid.uuid4().hex
@@ -1429,16 +1399,15 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
     # every command the student runs, in order; a caller's list is streamed to the pool live
     history = history if history is not None else []
     lab = getattr(session, "lab", None)
-    cleanup = contextlib.ExitStack()
     completed = False
     grader: threading.Thread | None = None
     try:
-        extra, sockets, network_base, relay = _task_console_network(session, store, ref, base, cleanup)
+        extra = []
+        host = HostLesson.open(ref, session.student.rootfs, workdir / "lesson", store)
+        if host is not None:
+            session.host_check = host.check
         port, grader = _grade_server(session, router, io.clock, stop, session.meta.readme, history,
-                                     sockets=sockets)
-        if relay is not None:
-            # Only this socket is mounted into the guest. The host directory is private (0700).
-            relay.chmod(0o666)
+                                     sockets=lab.sockets if lab is not None else None)
         if lab is not None:            # a lab: its other machines come up first (spec 2026-11-02)
             machines.reap_orphans()
             if (full := machines.no_room(extra=len(lab.nodes))) is not None:
@@ -1453,9 +1422,7 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
         # container's own boot output would scroll it away.
         router.to(_sink_noop)
         grader.start()
-        _interactive_console(session.student, user=session.meta.settings.user,
-                             sudo=session.meta.settings.sudo, grade_port=port, extra_args=extra,
-                             network_base=network_base)
+        _launch_task_console(session, host, port, extra)
         stop.set()
         grader.join(timeout=_GRADER_JOIN)
         router.to(io.write)                # final sweep on host stdout (any stage / voice bye at exit)
@@ -1466,7 +1433,6 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
         stop.set()
         if grader is not None and not grader.is_alive() and hasattr(grader, "close_listeners"):
             grader.close_listeners()       # never started (a lab did not come up): its sockets
-        cleanup.close()
         session.teardown()
         # Overlay upper + lower stacks left on disk are ~1 GB per boot and mostly root-owned;
         # without this every `hashpass run` leaks that much into `env.work/run/` and fills /home
@@ -2619,7 +2585,10 @@ def cmd_engine_run(env: Home, ref: str, registry: str | None = None, io: Io | No
         tdir = store.get(ref).layer.parent / "task"
         if client.token and not tdir.exists():
             with contextlib.suppress(urllib.error.HTTPError, RuntimeError):   # a plain image
-                client.pull_task(store.alias_of(ref) or ref, tdir)
+                installed = store.alias_of(ref) or ref
+                client.pull_task(installed, tdir)
+                if is_docker_lesson(installed):
+                    record_host_grader(store, installed, client.base_url, task_digest(tdir))
     url = _pool_url(env)
     user = load_pool(env).get("user") if url else None
     return cmd_run(env, ref, io, student_id=str(user or _DEFAULT_STUDENT),
@@ -3527,10 +3496,12 @@ def _pull_grader(client: RemoteRegistry, ref: str, store: ImageStore, entry: dic
         raise ValueError(msg)
     digest = entry.get("digest") or ""
     dest = task_dir(ref, store)
-    if dest.is_dir() and (not digest or task_digest(dest) == digest):
-        return False
-    client.pull_task(ref, dest, expected_digest=digest)
-    return True
+    cached = dest.is_dir() and (not digest or task_digest(dest) == digest)
+    if not cached:
+        client.pull_task(ref, dest, expected_digest=digest)
+    if is_docker_lesson(ref):
+        record_host_grader(store, ref, client.base_url, digest or (task_digest(dest) if not cached else ""))
+    return not cached
 
 
 def _fetch_pool_task(client: RemoteRegistry, ref: str, store: ImageStore, entry: dict) -> str:
@@ -3590,6 +3561,10 @@ def _run_pool_task(env: Home, url: str, user: str, token: str, ref: str,  # noqa
     rows, online = (catalog.cached() or [], False) if cached_only else catalog.fetch(client0, token, store)
     entry = next((e for e in rows if str(e["ref"]) == ref or
                   (ref.isdigit() and e["number"] == int(ref))), None)
+    web = os.environ.get("HASHPASS_WEB_RUN") == "1"
+    if web and not (online and entry and entry.get("web_run") is True):
+        msg = "Веб-запуск этого задания закрыт администратором платформы или пул недоступен."
+        raise RuntimeError(msg)
     if entry is None and (ref.isdigit() or not online):
         msg = f"нет задания {ref} в каталоге курса"
         raise RuntimeError(msg)
@@ -3607,6 +3582,9 @@ def _run_pool_task(env: Home, url: str, user: str, token: str, ref: str,  # noqa
         run_ref, online = _prepare_course_run(env, client, store, entry, io, online=online, update=update)
         if run_ref is None:
             return 1, None
+        if web and not online:
+            msg = "Веб-запуск недоступен офлайн."
+            raise RuntimeError(msg)
         result = _play_course_task(env, client, user, token, run_ref, entry, io, online=online)
     if online:
         course_cache.prune_completed(store, [run_ref])

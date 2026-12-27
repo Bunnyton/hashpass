@@ -45,6 +45,7 @@ from hashpass.registry.catalog import Catalog, CatalogEntry
 from hashpass.registry.config import ServerConfig, save_config
 from hashpass.registry.course_api import CourseApi
 from hashpass.registry.course_copy_api import CopyApi
+from hashpass.registry.course_terminal import terminal_allowed
 from hashpass.registry.course_web import CourseWeb
 from hashpass.registry.merges import MergeRequests, tree_diff
 from hashpass.registry.passwords import (
@@ -1180,6 +1181,8 @@ class PoolServer:
             return self._json(HTTPStatus.OK, {"catalog": self._course_rows(course, user)})
         self._purge_rejected()
         rows = self._catalog_rows(user)
+        for row in rows:
+            row["web_run"] = False  # no course context for a web launch in the legacy catalog
         if self._read_arch() == "arm64":
             for row in rows:
                 name, _, tag = row["ref"].partition(":")
@@ -1225,6 +1228,7 @@ class PoolServer:
         if course.closed or not can(user, self.pool_perms(user), course, "view"):
             return []
         sees = sees_hidden(user, self.pool_perms(user), course)
+        grants = self.pool_settings().terminal_grants() if self.web_terminal else {}
         mine = self.progress().get(user)
         passed = self.passed_refs(user)
         rows: list[dict[str, object]] = []
@@ -1244,6 +1248,7 @@ class PoolServer:
                 rows.append({"number": len(rows) + 1, "name": task["repo"], "version": task["tag"],
                              "ref": ref, "digest": rev.grader_digest(self._read_arch()) if rev else "", "n": n,
                              "block_id": block["id"], "block_name": block["name"],
+                             "web_run": visible and terminal_allowed(course, ref, grants),
                              "available": visible, "hidden": task.get("hidden", False),
                              "block_open": block.get("open", True), "course": course.ref}
                             | ({"preview": True} if not visible and (sees or own) else {})
@@ -1277,7 +1282,7 @@ class PoolServer:
             rev = self.repo(prop["repo"]).get(prop["tag"], int(prop.get("n") or 0))
             rows.append({"number": len(rows) + 1, "name": prop["repo"], "version": prop["tag"], "ref": ref,
                          "digest": rev.grader_digest(self._read_arch()) if rev else "", "n": int(prop.get("n") or 0),
-                         "block_id": "proposals", "block_name": "Мои предложения", "available": False,
+                         "block_id": "proposals", "block_name": "Мои предложения", "available": False, "web_run": False,
                          "preview": True, "hidden": False, "block_open": False, "course": course.ref,
                          "owner": user} | said | ({"rejected": True} if state == "rejected" else {}))
         return rows
@@ -3383,7 +3388,8 @@ class PoolServer:
 
     def _settings_page(self, user: str, *, error: str = "", done: str = "") -> Response:
         tz = str((self.users.get(user) or {}).get("tz", ""))
-        return self._html(render_settings(tz=tz, zones=_time_zones(), error=error, done=done))
+        return self._html(render_settings(tz=tz, zones=_time_zones(), error=error, done=done,
+                                          manage_terminal=self._perm(user, "content")))
 
     def _web_password_get(self) -> Response:
         user = self._session_user()

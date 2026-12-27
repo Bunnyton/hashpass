@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run as student inside a disposable docker-multistage course console.
+# Run as student from the docker-multistage course workspace on the host.
 set -eu
 
 work=$(mktemp -d)
@@ -12,7 +12,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cp -R /home/student/recipes/. "$work/"
+cp -R "${HP_WORKDIR:-$PWD}/recipes/." "$work/"
 cat > "$work/Dockerfile" <<'EOF'
 FROM busybox AS base
 COPY install-tools.sh /src/

@@ -1,39 +1,28 @@
-# docker-run — первое знакомство с Docker: образ → контейнер → список контейнеров → уборка.
-# Штатный Docker CLI использует Podman внутри учебной машины.
-# BusyBox и Alpine входят в образ и доступны без обращения к Docker Hub.
-# Контейнеры живут только в работающей консоли, поэтому шаги про них принимает `check live`.
-
+# Docker и Compose установлены студентом в docker-install.
 image docker-run:1
+from docker-install:1
 
-# data: data/docker — руками; образы с машины автора:
-#   docker save busybox:latest | gzip -9 > data/docker/images/busybox.tar.gz   (busybox:1.36)
-#   docker save alpine:latest | gzip -9 > data/docker/images/alpine.tar.gz     (alpine 3.24)
-copy data/docker /var/tmp/hp-docker
-run sh /var/tmp/hp-docker/install.sh
+copy data/docker/images /usr/local/share/hp-docker/images
+copy data/arm64 /var/tmp/hp-arm-images
+run if [ "$(dpkg --print-architecture)" = arm64 ]; then cp /var/tmp/hp-arm-images/*.tar.gz /usr/local/share/hp-docker/images/; fi && rm -rf /var/tmp/hp-arm-images
 
 hidden hp
 
 settings
   pager on
 
-# Сервисы — только в фоне: без -d сервер в контейнере занимает консоль навсегда (busybox httpd
-# и sleep первым процессом контейнера не слышат Ctrl+C). Отказ консоли — до того, как она зависнет.
-block docker match "^(sudo +)?docker +(container +)?run( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* +(([^ ]*/)?(wiki|stock|shopfront|billing|site|redis|registry|thumbs|cruncher|pinger|files|orders-db|orders-app|blog)(:[^ ]*)? *$|(alpine|busybox)(:[^ ]*)? +(sleep|tail|httpd|ping|nc)( |$))" say "Без -d сервис займёт консоль: он работает, пока его не остановят, и командная строка не вернётся. Запусти его в фоне — ключ -d."
-block docker match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker-compose match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker match "^(sudo +)?docker +(container +)?(attach|start +([^ ]+ +)*(-a|--attach|-[a-zA-Z]*a[a-zA-Z]*)( |$))" say "Так консоль подключится к работающему сервису, и вернуть её будет нечем. Что он пишет, покажет docker logs."
-
 say "Docker запускает программы в контейнерах: своя система, свои файлы — и поднимается за секунду."
 read theory.md
 read brief.md
 
 stage
-  say "Узнай, какая система стоит внутри контейнера из образа alpine"
-  solve docker run alpine cat /etc/os-release
+  say "Узнай, какая система стоит внутри контейнера из образа alpine. Дай контейнеру имя hp-alpine"
+  solve docker run --name hp-alpine alpine cat /etc/os-release
   accept cmd "docker run" ok
   accept output "Alpine Linux"
+  check live docker container inspect hp-alpine
   neutral ls cat pwd cd
-  on pass say "А снаружи — Debian. Ядро у них одно, а файлы, программы и пакеты — свои."
+  on pass say "Ядро у Alpine и твоей системы одно, а файлы, программы и пакеты — свои."
   hint output "registry-1.docker.io" say "Скачать образ из интернета не вышло. Что уже лежит на машине, покажет docker images."
   hint tries 5 say "Название и версия системы лежат в файле, который ты уже читал в /etc."
   hint tries 10 say "Сначала образ, потом команда — она выполнится внутри контейнера. Какой файл в /etc описывает систему?"
@@ -50,13 +39,11 @@ stage
   hint tries 5 say "Контейнер не исчезает, когда команда в нём заканчивается. Как их перечислить?"
 
 stage
-  say "Убери за собой: на машине не должно остаться ни одного контейнера"
-  solve docker container prune -f
+  say "Удали свой остановленный контейнер hp-alpine"
+  solve docker rm hp-alpine
   accept cmd "docker rm"
   accept cmd "docker container rm"
-  accept cmd "docker container prune"
-  accept cmd "docker system prune"
-  check live test -z "$(docker ps -aq)"
+  check live ! docker container inspect hp-alpine >/dev/null 2>&1
   neutral ls cat pwd cd
   on pass say "docker run --rm удаляет контейнер сам, как только команда в нём закончится, — мусора не остаётся."
   hint output "No such container" say "Контейнер называют по ID или имени — оба есть в списке, который ты только что видел."

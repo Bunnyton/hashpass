@@ -56,7 +56,7 @@ BLOCKS=(
     'bunnyton/git | Git — pull request: git-pr git-pr-conflict git-pr-review'
     'bunnyton/linux-advanced | Сборка пакетов: pkg-deb pkg-debsrc pkg-rpm pkg-arch pkg-appimage pkg-snap pkg-flatpak'
     'bunnyton/linux-advanced | CI/CD: bulletin-review bulletin-contract bulletin-ci bulletin-delivery'
-    'bunnyton/docker | Docker: docker-run docker-web docker-ports docker-volume docker-db docker-build docker-layers'
+    'bunnyton/docker | Docker: docker-install docker-run docker-web docker-ports docker-volume docker-db docker-build docker-layers'
     'bunnyton/docker | Docker — глубже: docker-debug docker-network docker-compose docker-multistage docker-registry'
     'bunnyton/docker | Docker — под капотом: docker-inside docker-limits docker-caps'
     'bunnyton/docker | Docker Compose: compose-health compose-config compose-scale'
@@ -120,9 +120,9 @@ for line in "${BLOCKS[@]}"; do
     for n in "${names[@]}"; do refs+=("${REF_OF[$n]}"); done
     hashpass course "$c" add block "$title"
     hashpass course "$c" block "$title" add "${refs[@]}"
-    if [[ "$c" == bunnyton/linux-advanced && "$title" == CI/CD ]]; then
-        # Убираем из этого блока только прежние задания лабораторной.
-        # Одноимённые задачи в других блоках и пользовательские дополнения сохраняются.
+    if [[ "$c" == bunnyton/linux-advanced && "$title" == CI/CD || "$c" == bunnyton/docker && "$title" == Docker ]]; then
+        # add дописывает в конец. Сохраняем дополнения при упорядочивании блока.
+        # В CI/CD также снимаем прежние задания той же лабораторной.
         view=$(hashpass course "$c")
         old=()
         extra=()
@@ -130,6 +130,10 @@ for line in "${BLOCKS[@]}"; do
             for ref in "${refs[@]}"; do
                 [[ "$item" == "$ref" ]] && continue 2
             done
+            if [[ "$c" == bunnyton/docker ]]; then
+                extra+=("$item")
+                continue
+            fi
             case "$item" in
                 "$USER_LOGIN"/cicd-*)
                     repo="${item%:*}"

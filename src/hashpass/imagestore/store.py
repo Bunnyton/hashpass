@@ -79,6 +79,7 @@ class StoredImage:
     origin: str | None = None          # a clone's image: the pool image it came from (spec 2026-10-23 §3)
     architecture: str = "amd64"
     explicit_pull: bool = False        # a numbered revision explicitly requested by the user
+    host_grader: str | None = None     # digest verified on the public pool for a host Docker lesson
 
 
 def _reachable(roots: Iterable[str], dependencies: dict[str, tuple[str, ...]]) -> set[str]:
@@ -333,7 +334,7 @@ class ImageStore:
                            pool_digest=meta.get("pool_digest"),
                            pool_digests=dict(meta.get("pool_digests") or {}),
                            base=meta.get("base"), origin=meta.get("origin"), architecture=self.architecture,
-                           explicit_pull=bool(meta.get("explicit_pull")))
+                           explicit_pull=bool(meta.get("explicit_pull")), host_grader=meta.get("host_grader"))
 
     def set_taskfile_path(self, ref: str, taskfile_path: str) -> None:
         """Record (in meta.json) the Taskfile an image was built from, for push to attach later."""

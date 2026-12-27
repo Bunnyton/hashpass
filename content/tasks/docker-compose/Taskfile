@@ -1,13 +1,12 @@
 # docker-compose — compose.yaml: склад stock + витрина shopfront (образы из docker-network)
 # одной командой, витрина с опубликованным портом показывает остатки (сервис склада обязан
-# зваться stock — так его ищет витрина) → подключить ~/shop/stock в /www склада (доза
+# зваться stock — так его ищет витрина) → подключить ./shop/stock в /www склада (доза
 # volumes.md при входе), витрина показывает свежие остатки «100 шт.» → docker compose down.
 # Плагин `docker compose` входит в общую базу. Продолжает docker-network.
 
 image docker-compose:1
 from docker-network:1
 
-run docker compose version
 # data: data/shop — руками
 copy data/shop /home/student/shop
 run chown -R student:student /home/student/shop
@@ -17,25 +16,18 @@ hidden hp
 settings
   pager on
 
-# Сервисы — только в фоне: без -d сервер в контейнере занимает консоль навсегда (busybox httpd
-# и sleep первым процессом контейнера не слышат Ctrl+C). Отказ консоли — до того, как она зависнет.
-block docker match "^(sudo +)?docker +(container +)?run( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* +(([^ ]*/)?(wiki|stock|shopfront|billing|site|redis|registry|thumbs|cruncher|pinger|files|orders-db|orders-app|blog)(:[^ ]*)? *$|(alpine|busybox)(:[^ ]*)? +(sleep|tail|httpd|ping|nc)( |$))" say "Без -d сервис займёт консоль: он работает, пока его не остановят, и командная строка не вернётся. Запусти его в фоне — ключ -d."
-block docker match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker-compose match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker match "^(sudo +)?docker +(container +)?(attach|start +([^ ]+ +)*(-a|--attach|-[a-zA-Z]*a[a-zA-Z]*)( |$))" say "Так консоль подключится к работающему сервису, и вернуть её будет нечем. Что он пишет, покажет docker logs."
-
 say "Склад и витрина «Пельменя» работают. Только запускать их — три команды по README, и каждый раз кто-нибудь ошибается."
 read brief.md
 
 stage
-  say "Опиши склад и витрину в ~/shop/compose.yaml и подними их одной командой — витрина должна открываться в браузере"
+  say "Опиши склад и витрину в ./shop/compose.yaml и подними их одной командой — витрина должна открываться в браузере"
   solve:
-    cd /home/student/shop
+    cd "$HP_WORKDIR/shop"
     printf '%s\n' 'services:' '  stock:' '    image: stock' '  shopfront:' '    image: shopfront' '    ports:' '      - "8080:80"' > compose.yaml
     docker compose up -d
-  check live docker ps -q --filter label=com.docker.compose.service=shopfront | while read c; do docker port "$c" 80/tcp; done | sed 's/.*://' | { while read p; do for delay in 0 1 1 1; do sleep "$delay"; curl -fs "http://127.0.0.1:$p/" | grep -q "шт\." && exit 0; done; done; exit 1; }
+  check live docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter label=com.docker.compose.service=shopfront | while read c; do docker port "$c" 80/tcp; done | sed 's/.*://' | { while read p; do for delay in 0 1 1 1; do sleep "$delay"; curl -fs "http://127.0.0.1:$p/" | grep -q "шт\." && exit 0; done; done; exit 1; }
   neutral ls cat pwd cd vim vi nano
-  on pass say "Ни одной docker network create: compose завёл сеть shop_default сам и подключил к ней оба сервиса."
+  on pass say "Ни одной docker network create: compose завёл сеть проекта сам и подключил к ней оба сервиса."
   hint output "no configuration file provided" say "compose ищет compose.yaml в текущем каталоге. Где ты сейчас и где файл?"
   hint output "yaml:" say "compose не понял файл: отступы в YAML — только пробелы, а вложенность должна совпадать с примером."
   hint output "Склад недоступен" say "Витрина ищет склад по адресу http://stock/. Как называется сервис склада в твоём compose.yaml?"
@@ -43,12 +35,12 @@ stage
   hint tries 5 say "Что показывает docker compose ps? Оба сервиса работают, и у витрины есть порт наружу?"
 
 stage
-  say "Свежие остатки — в ~/shop/stock/stock.txt. Подключи этот каталог складу, чтобы витрина показывала их"
+  say "Свежие остатки — в ./shop/stock/stock.txt. Подключи этот каталог складу, чтобы витрина показывала их"
   solve:
-    cd /home/student/shop
+    cd "$HP_WORKDIR/shop"
     printf '%s\n' 'services:' '  stock:' '    image: stock' '    volumes:' '      - ./stock:/www' '  shopfront:' '    image: shopfront' '    ports:' '      - "8080:80"' > compose.yaml
     docker compose up -d
-  check live docker ps -q --filter label=com.docker.compose.service=shopfront | while read c; do docker port "$c" 80/tcp; done | sed 's/.*://' | { while read p; do for delay in 0 1 1 1; do sleep "$delay"; curl -fs "http://127.0.0.1:$p/" | grep -q "100 шт\." && exit 0; done; done; exit 1; }
+  check live docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter label=com.docker.compose.service=shopfront | while read c; do docker port "$c" 80/tcp; done | sed 's/.*://' | { while read p; do for delay in 0 1 1 1; do sleep "$delay"; curl -fs "http://127.0.0.1:$p/" | grep -q "100 шт\." && exit 0; done; done; exit 1; }
   neutral ls cat pwd cd vim vi nano
   on enter read volumes.md
   on pass say "Остатки меняют в файле на машине — склад отдаёт их сразу, без перезапуска."
@@ -58,13 +50,13 @@ stage
 stage
   say "Останови магазин и убери за ним всё — контейнеры и сеть — одной командой"
   solve:
-    cd /home/student/shop
+    cd "$HP_WORKDIR/shop"
     docker compose down
   accept cmd "docker compose down" ok
   accept cmd "docker-compose down" ok
-  check live [ -z "$(docker ps -aq --filter label=com.docker.compose.project)" ] && ! docker network ls --format '{{.Name}}' | grep -q '_default$'
+  check live [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ] && [ -z "$(docker network ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ]
   neutral ls cat pwd cd
-  on pass say "Каталог ~/shop/stock цел: compose убирает контейнеры и сеть, а данные на машине не трогает. compose.yaml кладут в git — и магазин поднимается на любом сервере одной командой."
+  on pass say "Каталог ./shop/stock цел: compose убирает контейнеры и сеть, а данные на машине не трогает. compose.yaml кладут в git — и магазин поднимается на любом сервере одной командой."
   hint tries 5 say "Поднимает всё up. А что, по docker compose --help, всё опускает?"
 
 exec finale

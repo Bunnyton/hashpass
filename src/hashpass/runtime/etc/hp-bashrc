@@ -6,7 +6,7 @@
 # Interactive-only.
 # The hooks call their tools by full path: a student may wipe PATH (bash-path, 2026-11-04), and a
 # PATH of their own would flush bash's `hash` on every command. __HP_IO_TEST: the tests' stand-in.
-__hp_io=${__HP_IO_TEST:-/usr/local/bin/hp-io}
+__hp_io=${HP_IO_CLIENT:-${__HP_IO_TEST:-/usr/local/bin/hp-io}}
 case $- in *i*) ;; *) return ;; esac
 
 # Once per shell. The console starts bash with `--rcfile /etc/hp-bashrc`; every other
@@ -92,7 +92,8 @@ if [ -n "${HP_PORT-}" ]; then
     # one extra «try» per shell. Until armed, preexec/postexec do nothing.
     __hp_armed=0
     # Ship only what THIS shell produces: a nested shell must not replay the whole transcript.
-    __hp_off=$(stat -c %s /run/hp/typescript 2>/dev/null || echo 0)
+    __hp_transcript=${HP_TRANSCRIPT:-/run/hp/typescript}
+    __hp_off=$(stat -c %s "$__hp_transcript" 2>/dev/null || echo 0)
     __hp_shadow=()
     __hp_prompt_t=""
     __hp_submit_t=""
@@ -265,7 +266,16 @@ if [ -n "${HP_PORT-}" ]; then
         fi
         local cmd="$1"
         [ -z "$cmd" ] && return
-        local log=/run/hp/typescript
+        if [ "${HP_HOST_CONSOLE:-}" = 1 ]; then
+            # DEBUG sees only the last simple command. Use the complete interactive entry
+            # for a host lesson, including pipes, substitutions and compound commands.
+            local entry
+            entry=$(HISTTIMEFORMAT= builtin history 1)
+            if [[ "$entry" =~ ^[[:blank:]]*[0-9]+[[:blank:]*][[:blank:]](.*)$ ]]; then
+                cmd=${BASH_REMATCH[1]}
+            fi
+        fi
+        local log="$__hp_transcript"
         local size out=""
         size=$(stat -c %s "$log" 2>/dev/null || echo 0)
         if [ "$size" -gt "${__hp_off:-0}" ]; then
@@ -314,7 +324,7 @@ if [ -n "${HP_PORT-}" ]; then
     # BASH_COMMAND comes alias-expanded: our `grep --color=auto` goes back to the typed `grep`,
     # or `accept cmd`, `block` and hints would judge a flag the student never wrote.
     trap '[[ "$BASH_COMMAND" == __hp_* || "$BASH_COMMAND" == _hp_* ]] || \
-          [[ "$BASH_COMMAND" == PROMPT_COMMAND* || "$BASH_COMMAND" == hp-io* || "$BASH_COMMAND" == '"$__hp_io"'* ]] || \
+          [[ "$BASH_COMMAND" == PROMPT_COMMAND* || "$BASH_COMMAND" == hp-io* || "$BASH_COMMAND" == "$__hp_io"* ]] || \
           { __hp_cmd="${BASH_COMMAND/#grep --color=auto/grep}"; __hp_cwd="$PWD"; }; __hp_preexec "$__hp_cmd"' DEBUG
 
     # PROMPT_COMMAND runs BETWEEN commands: ship the last one to the host, blank the

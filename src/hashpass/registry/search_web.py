@@ -141,6 +141,9 @@ class SearchWeb:
         """Choose an accessible course per task, preferring the learner's enrolled courses."""
         if not self.server.web_terminal or not refs:
             return {}
+        grants = self.server.pool_settings().terminal_grants()
+        if not grants:
+            return {}
         api = self.server.course_api
         joined = api.enrollments.of(user)
         courses = sorted(api.courses.all_fresh(), key=lambda c: (c.id not in joined, c.ref))
@@ -149,7 +152,7 @@ class SearchWeb:
         for course in courses:
             if not can(user, pool, course, "play"):
                 continue
-            for ref, task in playable_tasks(course, passed):
+            for ref, task in playable_tasks(course, passed, grants):
                 if ref not in refs or ref in found:
                     continue
                 if revision is not None:

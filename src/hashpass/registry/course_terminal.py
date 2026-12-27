@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from http import HTTPStatus
 from http.client import HTTPConnection
 from pathlib import Path
@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, Response, abort, current_app, g, request, url_for
 
+from hashpass.host_docker import is_docker_lesson
 from hashpass.registry.access import can
 from hashpass.registry.courses import Course, task_waiting
 from hashpass.registry.web import _env
@@ -83,11 +84,20 @@ def _relay(source: socket.socket, target: socket.socket) -> None:
                 endpoint.shutdown(socket.SHUT_RDWR)
 
 
-def playable_tasks(course: Course, passed: set[str]) -> Iterator[tuple[str, dict]]:
+def terminal_allowed(course: Course, ref: str, grants: Collection[str]) -> bool:
+    """Docker lessons run locally even when their course or task has a grant."""
+    return (course.ref != "bunnyton/docker" and not is_docker_lesson(ref)
+            and (f"course:{course.id}" in grants or f"task:{ref}" in grants))
+
+
+def playable_tasks(course: Course, passed: set[str], grants: Collection[str]) -> Iterator[tuple[str, dict]]:
     """Yield the course tasks open to a learner who has passed these prerequisites."""
     for block, task in course.tasks():
+        ref = f"{task['repo']}:{task['tag']}"
+        if not terminal_allowed(course, ref, grants):
+            continue
         if block.get("open", True) and not task.get("hidden") and not task_waiting(course, block, task, passed):
-            yield f"{task['repo']}:{task['tag']}", task
+            yield ref, task
 
 
 class CourseTerminal:
@@ -100,15 +110,41 @@ class CourseTerminal:
     def playable(self, course: Course, user: str) -> set[str]:
         if not self.server.web_terminal:
             return set()
-        return {ref for ref, _ in playable_tasks(course, self.server.passed_refs(user))}
+        grants = self.server.pool_settings().terminal_grants()
+        return {ref for ref, _ in playable_tasks(course, self.server.passed_refs(user), grants)}
 
     def register(self, app: Flask) -> None:
+        app.add_url_rule("/web/pool/terminal", "terminal_settings", self.settings, methods=["GET", "PUT", "DELETE"])
         if not self.server.web_terminal:
             return
         app.add_url_rule(_ROUTE + "/", "course_terminal", self.index)
         app.add_url_rule(_ROUTE + "/token", "terminal_token", self.token)
         app.add_url_rule(_ROUTE + "/ws", "terminal_ws", self.stream, websocket=True)
         app.before_request(self.check_access)
+
+    def settings(self) -> Response:
+        """Manage the pool-wide allowlist with the pool's content permission."""
+        user, error = self.server._auth_perm("content")  # noqa: SLF001
+        if error is not None:
+            abort(error)
+        settings = self.server.pool_settings()
+        courses = self.server.course_api.courses.all_fresh()
+        choices = {f"course:{c.id}": f"Курс · {c.ref}" for c in courses if c.ref != "bunnyton/docker"}
+        refs = {f"{t['repo']}:{t['tag']}" for c in courses for _, t in c.tasks()}
+        refs.update(f"{repo['name']}:{tag['tag']}" for repo in self.server.people.repos(user, "")
+                    for tag in repo["tags"] if tag["task"])
+        choices.update({f"task:{ref}": f"Задание · {ref}" for ref in sorted(refs) if not is_docker_lesson(ref)})
+        if request.method in ("GET", "HEAD"):
+            grants = settings.terminal_grants()
+            return Response(_env.get_template("terminal_settings.html.j2").render(
+                title="Веб-терминал — hashpass", nav=True, choices=choices, grants=grants, enabled=self.server.web_terminal),
+                mimetype="text/html")
+        data = request.get_json(silent=True)
+        key = data.get("key") if isinstance(data, dict) else None
+        if not isinstance(key, str) or (request.method == "PUT" and key not in choices):
+            abort(HTTPStatus.BAD_REQUEST)
+        settings.set_terminal_grant(key, choices[key] if request.method == "PUT" else None)
+        return Response("{}", mimetype="application/json")
 
     def check_access(self) -> None:
         if request.endpoint not in ("course_terminal", "terminal_token", "terminal_ws"):
@@ -190,7 +226,7 @@ def _run(data: dict) -> tuple[int, str]:
     from hashpass.registry.remote import RemoteRegistry, trust_terminal_listener, use_course  # noqa: PLC0415
 
     # No desktop resources from the pool service should be mounted in a guest.
-    os.environ["HASHPASS_NO_PORT_PREVIEW"] = "1"
+    os.environ["HASHPASS_WEB_RUN"] = "1"
     for key in ("PULSE_SERVER", "XDG_RUNTIME_DIR"):
         os.environ.pop(key, None)
     env = cli.build_env({"HASHPASS_HOME": data["home"]})
@@ -200,7 +236,7 @@ def _run(data: dict) -> tuple[int, str]:
     client = RemoteRegistry(data["pool"], token=data["token"])
     store = ImageStore(env.images)
     entry = next((row for row in client.catalog(token=data["token"])
-                  if row["ref"] == data["ref"] and row["available"]), None)
+                  if row["ref"] == data["ref"] and row["available"] and row.get("web_run") is True), None)
     if entry is None:
         print("Задание недоступно.")
         return 1, "unavailable"

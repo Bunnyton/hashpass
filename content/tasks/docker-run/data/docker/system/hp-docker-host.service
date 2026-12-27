@@ -1,8 +1,0 @@
-[Unit]
-Description=Load the offline course images into Podman
-Before=podman.service
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/lib/hp-docker/load-images
-RemainAfterExit=yes

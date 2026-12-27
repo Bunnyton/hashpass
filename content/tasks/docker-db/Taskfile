@@ -1,78 +1,79 @@
 # docker-db — временная база в контейнере: redis в фоне + ключ greeting (docker exec + redis-cli)
 # → удалить и запустить заново — ключа нет (доза volume.md, когда это увидено: данные жили в
-# слое контейнера и безымянном томе) → именованный том cache-data для /data: ключ переживает
+# слое контейнера и безымянном томе) → именованный том hp-cache-data для /data: ключ переживает
 # пересоздание. Образ redis — официальный redis:7-alpine с записью на диск после каждой
-# команды (data/redis-src). Контейнеры живут только в работающей консоли — check live.
-# Продолжает docker-volume: оттуда Docker и образы.
+# команды (data/redis-src).
+# Продолжает docker-volume: оттуда учебные образы.
 
 image docker-db:1
 from docker-volume:1
 
-# от docker-volume наследуются Docker и образы; его блог здесь не нужен
+# от docker-volume наследуются учебные образы; его блог здесь не нужен
 run rm -rf /home/student/blog
 # data: образ redis с машины автора:
 #   cd data/redis-src && docker build -t redis . && docker save redis:latest | gzip -9 > ../redis.tar.gz
 copy data/redis.tar.gz /usr/local/share/hp-docker/images/redis.tar.gz
-copy data/redis-src /var/tmp/redis-src
-run /usr/local/lib/hp-docker/prepare-image /usr/local/share/hp-docker/images/redis.tar.gz redis:latest docker://docker.io/library/redis@sha256:6ba19c50b56777f5c11c58eff8ddb69d0d5f27ba131cffb63f180ccfd43c66af /var/tmp/redis-src && rm -rf /var/tmp/redis-src
+copy data/arm64 /var/tmp/hp-arm-images
+run if [ "$(dpkg --print-architecture)" = arm64 ]; then cp /var/tmp/hp-arm-images/*.tar.gz /usr/local/share/hp-docker/images/; fi && rm -rf /var/tmp/hp-arm-images
 
 hidden hp
 
 settings
   pager on
 
-# Сервисы — только в фоне: без -d сервер в контейнере занимает консоль навсегда (busybox httpd
-# и sleep первым процессом контейнера не слышат Ctrl+C). Отказ консоли — до того, как она зависнет.
-block docker match "^(sudo +)?docker +(container +)?run( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* +(([^ ]*/)?(wiki|stock|shopfront|billing|site|redis|registry|thumbs|cruncher|pinger|files|orders-db|orders-app|blog)(:[^ ]*)? *$|(alpine|busybox)(:[^ ]*)? +(sleep|tail|httpd|ping|nc)( |$))" say "Без -d сервис займёт консоль: он работает, пока его не остановят, и командная строка не вернётся. Запусти его в фоне — ключ -d."
-block docker match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker-compose match "^(sudo +)?docker(-compose| +compose)( +[^ ]+)* +up( +(-[a-ce-zA-Z0-9]+|--[a-ce-z][^ ]*|[^ -][^ ]*))* *$" say "Без -d compose займёт консоль журналами сервисов, и командная строка не вернётся. Подними проект в фоне — ключ -d."
-block docker match "^(sudo +)?docker +(container +)?(attach|start +([^ ]+ +)*(-a|--attach|-[a-zA-Z]*a[a-zA-Z]*)( |$))" say "Так консоль подключится к работающему сервису, и вернуть её будет нечем. Что он пишет, покажет docker logs."
-
 say "Сайту «Пельменя» нужна быстрая база для корзин покупателей. Поставить redis на сервер — полдня. Запустить в контейнере — секунда."
 read brief.md
 
 stage
-  say "Запусти redis в фоне под именем cache и сохрани в нём ключ greeting со значением «Привет из Пельменя»"
+  say "Запусти redis в фоне под именем hp-cache и сохрани в нём ключ greeting со значением «Привет из Пельменя»"
   solve:
-    docker run -d --name cache redis
+    docker run -d --name hp-cache redis
     sleep 2
-    docker exec cache redis-cli SET greeting "Привет из Пельменя"
-  check live [ "$(docker exec cache redis-cli GET greeting 2>/dev/null)" = "Привет из Пельменя" ]
+    docker exec hp-cache redis-cli SET greeting "Привет из Пельменя"
+  check live [ "$(docker exec hp-cache redis-cli GET greeting 2>/dev/null)" = "Привет из Пельменя" ]
   neutral ls cat pwd cd
   on pass say "База готова, и ничего не пришлось ставить на машину: redis, его настройки и библиотеки — всё в образе."
-  hint output "is already in use" say "Имя cache уже занято. docker ps -a — и убери старый."
+  hint output "is already in use" say "Имя hp-cache уже занято. Проверь по docker ps -a, остался ли контейнер от твоей прошлой попытки."
   hint output "No such container" say "Контейнера с таким именем нет. Как ты назвал его при запуске? docker ps."
   hint output "ERR wrong number of arguments" say "redis видит в «Привет из Пельменя» три слова. Как сказать оболочке, что это одно значение?"
   hint tries 5 say "redis-cli живёт внутри контейнера. Как выполнить команду в работающем контейнере — в теории."
 
 stage
-  say "Удали контейнер cache, запусти его заново под тем же именем и проверь, на месте ли ключ"
+  say "Удали контейнер hp-cache, запусти его заново под тем же именем и проверь, на месте ли ключ"
   solve:
-    docker rm -f cache
-    docker run -d --name cache redis
+    docker rm -fv hp-cache
+    docker run -d --name hp-cache redis
     sleep 2
-    docker exec cache redis-cli GET greeting
+    docker exec hp-cache redis-cli GET greeting
   accept cmd "docker exec" ok
-  check live [ "$(docker inspect -f '{{.State.Running}}' cache 2>/dev/null)" = true ] && [ -z "$(docker exec cache redis-cli GET greeting 2>/dev/null)" ]
+  check live [ "$(docker inspect -f '{{.State.Running}}' hp-cache 2>/dev/null)" = true ] && [ -z "$(docker exec hp-cache redis-cli GET greeting 2>/dev/null)" ]
   neutral ls cat pwd cd
   on pass read volume.md
-  hint output "is already in use" say "Имя cache ещё занято старым контейнером. Его надо удалить — работающий удаляют с ключом -f."
+  hint output "is already in use" say "Имя hp-cache ещё занято старым контейнером. Его надо удалить — работающий удаляют с ключом -f."
   hint tries 5 say "Ключ проверяют так же, как сохраняли, — только командой GET."
 
 stage
-  say "Сделай так, чтобы данные cache хранились в томе cache-data и ключ greeting переживал пересоздание контейнера"
+  say "Сделай так, чтобы данные hp-cache хранились в томе hp-cache-data и ключ greeting переживал пересоздание контейнера"
   solve:
-    docker rm -f cache
-    docker run -d --name cache -v cache-data:/data redis
+    docker rm -fv hp-cache
+    docker run -d --name hp-cache -v hp-cache-data:/data redis
     sleep 2
-    docker exec cache redis-cli SET greeting "Привет из Пельменя"
-    docker rm -f cache
-    docker run -d --name cache -v cache-data:/data redis
-  check live docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' cache | grep -qx 'volume cache-data /data' && [ "$(docker exec cache redis-cli GET greeting 2>/dev/null)" = "Привет из Пельменя" ]
+    docker exec hp-cache redis-cli SET greeting "Привет из Пельменя"
+    docker rm -fv hp-cache
+    docker run -d --name hp-cache -v hp-cache-data:/data redis
+  check live docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' hp-cache | grep -qx 'volume hp-cache-data /data' && [ "$(docker exec hp-cache redis-cli GET greeting 2>/dev/null)" = "Привет из Пельменя" ]
   neutral ls cat pwd cd
   on pass say "Контейнер теперь одноразовый, а данные — нет. Обновить redis до новой версии — это удалить контейнер и запустить новый образ с тем же томом."
-  hint output "is already in use" say "Имя cache ещё занято старым контейнером. Его надо удалить — работающий удаляют с ключом -f."
-  hint tries 5 say "Что показывает docker volume ls? А docker inspect cache — в разделе Mounts?"
+  hint output "is already in use" say "Имя hp-cache ещё занято старым контейнером. Его надо удалить — работающий удаляют с ключом -f."
+  hint tries 5 say "Что показывает docker volume ls? А docker inspect hp-cache — в разделе Mounts?"
   hint tries 10 say "Том подключают тем же ключом -v, что и каталог машины, — только слева не путь, а имя."
+
+stage
+  say "Удали учебный контейнер hp-cache и его том hp-cache-data"
+  solve:
+    docker rm -fv hp-cache
+    docker volume rm hp-cache-data
+  check live ! docker container inspect hp-cache >/dev/null 2>&1 && ! docker volume inspect hp-cache-data >/dev/null 2>&1
+  on pass say "Том исчез только после отдельной команды удаления тома."
 
 exec finale

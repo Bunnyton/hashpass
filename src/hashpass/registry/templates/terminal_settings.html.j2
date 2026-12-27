@@ -1,0 +1,27 @@
+{% extends 'base.html.j2' %}
+{% block main %}
+<p><a href='/web/settings'>← Настройки</a></p>
+<h1>Доступ к веб-терминалу</h1>
+{% if not enabled %}<p>Веб-терминал выключен. Список вступит в силу после запуска пула с <code>--web-terminal</code>.</p>{% endif %}
+<p>Можно разрешить все задания курса или одно задание во всех курсах. Для запуска у участника должен быть доступ к заданию в курсе.</p>
+{% set available = choices.items() | rejectattr('0', 'in', grants) | list %}
+{% if available %}
+<form class='card row' data-api='PUT /web/pool/terminal'>
+<label>Курс или задание
+<select name='key' required>
+{% for key, label in available %}<option value='{{ key }}'>{{ label }}</option>{% endfor %}
+</select></label>
+<button type='submit'>Разрешить</button>
+</form>
+{% endif %}
+<h2>Разрешены</h2>
+{% if grants %}
+<ul>{% for key, label in grants.items() %}
+<li><form class='row' data-api='DELETE /web/pool/terminal'>
+<span>{{ choices.get(key, label) }}</span><input type='hidden' name='key' value='{{ key }}'>
+<button class='sm ghost' type='submit'>Убрать</button>
+</form></li>
+{% endfor %}</ul>
+{% else %}<p>Список пуст. Запуск в веб-терминале закрыт для всех заданий.</p>{% endif %}
+<script src='/static/api.js'></script>
+{% endblock %}
