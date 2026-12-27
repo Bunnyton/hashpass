@@ -13,9 +13,9 @@ from hashpass.registry.refs import closure_refs
 from hashpass.taskdigest import task_digest
 
 DOCKER_SOCKET = Path("/run/docker.sock")
-_PUBLIC_IMAGES = ("alpine", "busybox")
+_PUBLIC_IMAGES = ("alpine", "busybox", "soxoj/maigret:web")
 _LESSONS = {
-    "docker-install": (), "docker-run": (),
+    "docker-install": (), "docker-intro": ("soxoj/maigret:web",), "docker-run": (),
     "docker-web": ("wiki",), "docker-ports": ("wiki", "wiki:new"), "docker-volume": ("wiki",),
     "docker-db": ("redis",), "docker-build": ("busybox",), "docker-layers": ("wiki", "busybox"),
     "docker-debug": ("billing",), "docker-network": ("stock", "shopfront", "busybox"),

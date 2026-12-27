@@ -15,7 +15,7 @@ pytestmark = pytest.mark.tier1
 
 def test_install_precedes_every_host_docker_lesson():
     layout = (TASKS / "deploy.sh").read_text()
-    assert "bunnyton/docker | Docker: docker-install docker-run" in layout
+    assert "bunnyton/docker | Docker: docker-install docker-intro docker-run" in layout
     for lesson in LESSONS:
         recipe = parse_task(lesson)
         seen = set()

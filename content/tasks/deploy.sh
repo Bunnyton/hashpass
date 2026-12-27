@@ -56,7 +56,7 @@ BLOCKS=(
     'bunnyton/git | Git — pull request: git-pr git-pr-conflict git-pr-review'
     'bunnyton/linux-advanced | Сборка пакетов: pkg-deb pkg-debsrc pkg-rpm pkg-arch pkg-appimage pkg-snap pkg-flatpak'
     'bunnyton/linux-advanced | CI/CD: bulletin-review bulletin-contract bulletin-ci bulletin-delivery'
-    'bunnyton/docker | Docker: docker-install docker-run docker-web docker-ports docker-volume docker-db docker-build docker-layers'
+    'bunnyton/docker | Docker: docker-install docker-intro docker-run docker-web docker-ports docker-volume docker-db docker-build docker-layers'
     'bunnyton/docker | Docker — глубже: docker-debug docker-network docker-compose docker-multistage docker-registry'
     'bunnyton/docker | Docker — под капотом: docker-inside docker-limits docker-caps'
     'bunnyton/docker | Docker Compose: compose-health compose-config compose-scale'
