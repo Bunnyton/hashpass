@@ -90,6 +90,14 @@ if [[ -z "$LAYOUT_ONLY" ]]; then
     done
 fi
 
+# Родительский образ курса Docker публикуется отдельно от списка заданий.
+if [[ -z "$LAYOUT_ONLY" ]]; then
+    hashpass build ../machines/docker-tools/Taskfile
+    if [[ -z "$DRY" ]]; then
+        hashpass push "$USER_LOGIN/docker-tools:1" --public $FORCE
+    fi
+fi
+
 declare -A REF_OF
 for name in "${TASKS[@]}"; do
     image_ref=$(grep -E '^image ' "$name/Taskfile" | head -1 | awk '{print $2}')

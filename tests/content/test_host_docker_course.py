@@ -25,9 +25,14 @@ def test_install_precedes_every_host_docker_lesson():
             recipe = parse_task(TASKS / recipe.parents[0].split(":")[0])
     taskfile = (TASKS / "docker-install/Taskfile").read_text()
     assert "guest-course" in taskfile and "host-course" not in taskfile
-    packages = next(line for line in taskfile.splitlines() if "apt-get install" in line).split()
-    assert {"docker-cli", "docker-compose", "docker-buildx", "curl"} <= set(packages)
     install = parse_task(TASKS / "docker-install")
+    assert install.parents == ("docker-tools:1",)
+    assert "apt-get install" not in taskfile
+    tools_dir = TASKS.parent / "machines/docker-tools"
+    tools = parse_task(tools_dir)
+    assert (tools.name, tools.version, tools.stages) == ("docker-tools", "1", ())
+    packages = (tools_dir / "Taskfile").read_text().split()
+    assert {"docker-cli", "docker-compose", "docker-buildx", "curl", "ca-certificates"} <= set(packages)
     checks = [stage.check_live for stage in install.stages if stage.check_live]
     assert any("docker version" in check for check in checks)
     assert any("docker compose ls" in check for check in checks)
