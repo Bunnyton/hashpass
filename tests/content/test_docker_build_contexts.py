@@ -39,7 +39,7 @@ def test_lesson_ships_build_contexts(lesson):
         recipe = parse_task(current)
         for step in recipe.steps:
             if isinstance(step, CopyStep) and Path(step.dst).parent == BUILD:
-                available.setdefault(Path(step.dst).name, current / step.src)
+                available.setdefault(Path(step.dst).name.removesuffix(":latest"), current / step.src)
         if current.name == "docker-install":
             break
         [parent] = recipe.parents

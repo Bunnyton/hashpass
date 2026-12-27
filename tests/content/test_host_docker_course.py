@@ -57,12 +57,12 @@ LAST_USE = {
     "docker-layers": ["hp-course/shop", "hp-course/wiki"],
     "docker-debug": ["hp-course/billing"],
     "docker-multistage": ["hp-course/site"],
-    "docker-registry": ["localhost:5000/hp-course/stock:1.0"],
+    "docker-registry": ["localhost:5000/stock:1.0"],
     "docker-limits": ["hp-course/thumbs", "hp-course/cruncher"],
     "docker-caps": ["hp-course/pinger", "hp-course/files"],
     "compose-health": ["hp-course/orders-db", "hp-course/orders-app"],
     "compose-config": ["hp-course/blog"],
-    "compose-scale": ["hp-course/stock", "hp-course/shopfront"],
+    "compose-scale": ["stock", "hp-course/shopfront"],
 }
 
 
@@ -84,7 +84,7 @@ def test_final_image_cleanup_matches_last_use(lesson):
             'docker() { [ "$1 $2" = "image ls" ] && return 0; [ "$1 $2" = "image inspect" ] && '
             '{ [ "$3" = "$remaining" ] || [ "$3" = "$keep" ]; }; }\n'
         )
-        keep = "hp-course/stock:latest" if lesson.name == "docker-registry" else ""
+        keep = "stock:latest" if lesson.name == "docker-registry" else ""
         for remaining in ["", *expected]:
             rc = subprocess.run(["sh", "-c", docker + stages[-1].check_live],
                                 env={"keep": keep, "remaining": remaining}, check=False).returncode

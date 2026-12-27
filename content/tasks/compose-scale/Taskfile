@@ -50,7 +50,7 @@ stage
   say "Склад не должен видеть интернет и быть доступен никому, кроме витрин: держи его только во внутренней сети private, а витрины — в private и в обычной сети public"
   solve:
     cd "$HP_WORKDIR/shop"
-    printf '%s\n' 'services:' '  stock:' '    image: hp-course/stock' '    networks: [private]' '  shopfront:' '    image: hp-course/shopfront' '    deploy:' '      replicas: 3' '    networks: [private, public]' '    ports:' '      - "8081-8083:80"' 'networks:' '  private:' '    internal: true' '  public:' > compose.yaml
+    printf '%s\n' 'services:' '  stock:' '    image: stock' '    networks: [private]' '  shopfront:' '    image: hp-course/shopfront' '    deploy:' '      replicas: 3' '    networks: [private, public]' '    ports:' '      - "8081-8083:80"' 'networks:' '  private:' '    internal: true' '  public:' > compose.yaml
     docker compose up -d
   check live sh "$HP_WORKDIR/.hp-checks/shop" networks
   neutral ls cat pwd cd vim vi nano
@@ -70,8 +70,8 @@ stage
   on pass say "Порты свободны, описание сервисов сохранилось в compose.yaml."
 
 stage
-  say "Удали учебные образы hp-course/stock и hp-course/shopfront"
-  solve docker rmi hp-course/stock hp-course/shopfront
-  check live docker image ls -q >/dev/null && ! docker image inspect hp-course/stock >/dev/null 2>&1 && ! docker image inspect hp-course/shopfront >/dev/null 2>&1
+  say "Удали учебные образы stock и hp-course/shopfront"
+  solve docker rmi stock hp-course/shopfront
+  check live docker image ls -q >/dev/null && ! docker image inspect stock >/dev/null 2>&1 && ! docker image inspect hp-course/shopfront >/dev/null 2>&1
 
 exec finale

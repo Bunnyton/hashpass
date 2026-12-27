@@ -1,6 +1,6 @@
 services:
   stock:
-    image: hp-course/stock
+    image: stock
     networks: [public]
   shopfront:
     image: hp-course/shopfront

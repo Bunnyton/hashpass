@@ -8,7 +8,7 @@ image docker-network:1
 from docker-debug:1
 
 run rm -rf /home/student/billing
-copy data/stock-src /usr/local/share/hp-docker/build/stock
+copy data/stock-src /usr/local/share/hp-docker/build/stock:latest
 copy data/shopfront-src /usr/local/share/hp-docker/build/shopfront
 
 hidden hp
@@ -20,9 +20,9 @@ say "Склад «Пельменя» переехал в контейнер, в�
 read brief.md
 
 stage
-  say "Запусти склад — образ hp-course/stock — в фоне под именем hp-stock"
-  solve docker run -d --name hp-stock hp-course/stock
-  check live [ "$(docker inspect -f '{{.State.Running}} {{.Image}}' hp-stock 2>/dev/null)" = "true $(docker image inspect -f '{{.Id}}' hp-course/stock)" ]
+  say "Запусти склад — образ stock — в фоне под именем hp-stock"
+  solve docker run -d --name hp-stock stock
+  check live [ "$(docker inspect -f '{{.State.Running}} {{.Image}}' hp-stock 2>/dev/null)" = "true $(docker image inspect -f '{{.Id}}' stock)" ]
   neutral ls cat pwd cd
   on pass say "Склад слушает порт 80 внутри своего контейнера. Наружу его никто не публиковал — и не надо: снаружи к складу не ходят."
   hint output "is already in use" say "Имя hp-stock уже занято другим контейнером. Посмотри docker ps -a."

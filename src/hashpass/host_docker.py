@@ -131,6 +131,10 @@ def _image_hints(assets: Path, directory: Path, env: dict[str, str], lesson: str
         # Older published exercises use short tags and ship docker save archives.
         build = (source / "Dockerfile").is_file()
         tag = f"hp-course/{name}" if build else name
+        # A context named for the complete tag builds a plain local image.
+        plain = assets / "build" / f"{name}:latest"
+        if plain.is_dir():
+            source, tag, build = plain, name, True
         if installed(tag):
             continue
         local = Path("course-images") / slug

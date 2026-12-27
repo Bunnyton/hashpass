@@ -1,7 +1,7 @@
-# docker-registry — свой реестр образов: registry:2 на порту 5000 → образ hp-course/stock отправлен в него
+# docker-registry — свой реестр образов: registry:2 на порту 5000 → образ stock отправлен в него
 # с меткой 1.0 (имя с адресом реестра; доза registry.md, когда docker полез на docker.io) →
 # адресный тег удалён локально, восстановлен через pull и использован для запуска склада.
-# Локальный hp-course/stock:latest нужен в следующих заданиях.
+# Локальный stock:latest нужен в следующих заданиях.
 
 image docker-registry:1
 from docker-multistage:1
@@ -13,7 +13,7 @@ hidden hp
 settings
   pager on
 
-say "Новый склад «Пельменя» собран в образ hp-course/stock. Команда хочет хранить свои образы у себя. Значит, будет свой Docker Hub."
+say "Новый склад «Пельменя» собран в образ stock. Команда хочет хранить свои образы у себя. Значит, будет свой Docker Hub."
 read brief.md
 
 stage
@@ -26,47 +26,47 @@ stage
   hint tries 5 say "Реестр внутри контейнера слушает порт 5000. Как пробросить порт наружу — ты знаешь."
 
 stage
-  say "Отправь в свой реестр образ hp-course/stock в репозиторий hp-course/stock с меткой 1.0"
+  say "Отправь образ stock в свой реестр с меткой 1.0"
   solve:
-    docker tag hp-course/stock localhost:5000/hp-course/stock:1.0
-    docker push localhost:5000/hp-course/stock:1.0
-  check live curl -fs http://127.0.0.1:5000/v2/hp-course/stock/tags/list | grep -q '"1.0"'
+    docker tag stock localhost:5000/stock:1.0
+    docker push localhost:5000/stock:1.0
+  check live curl -fs http://127.0.0.1:5000/v2/stock/tags/list | grep -q '"1.0"'
   neutral ls cat pwd cd
-  on pass say "Список меток в реестре: curl http://localhost:5000/v2/hp-course/stock/tags/list. Через месяц там будут 1.0, 1.1, 2.0 — и вернуться к любой версии можно за минуту."
+  on pass say "Список меток в реестре: curl http://localhost:5000/v2/stock/tags/list. Через месяц там будут 1.0, 1.1, 2.0 — и вернуться к любой версии можно за минуту."
   hint output "docker.io" read registry.md
   hint output "does not exist locally" say "Образа с таким именем у тебя нет. docker images — какие имена есть? Новое имя образу даёт docker tag."
   hint tries 5 say "Что docker images показывает в колонках REPOSITORY и TAG? Куда, по имени, docker будет отправлять образ?"
 
 stage
-  say "Сними локальный тег localhost:5000/hp-course/stock:1.0. Сохрани hp-course/stock:latest для следующих заданий"
+  say "Сними локальный тег localhost:5000/stock:1.0. Сохрани stock:latest для следующих заданий"
   on enter read rmi.md
-  solve docker rmi localhost:5000/hp-course/stock:1.0
-  check live docker image inspect hp-course/stock:latest >/dev/null 2>&1 && ! docker image inspect localhost:5000/hp-course/stock:1.0 >/dev/null 2>&1
+  solve docker rmi localhost:5000/stock:1.0
+  check live docker image inspect stock:latest >/dev/null 2>&1 && ! docker image inspect localhost:5000/stock:1.0 >/dev/null 2>&1
   neutral ls cat pwd cd
-  on pass say "Локально остался hp-course/stock:latest. В реестре версия 1.0 по-прежнему доступна."
+  on pass say "Локально остался stock:latest. В реестре версия 1.0 по-прежнему доступна."
 
 stage
-  say "Верни тег localhost:5000/hp-course/stock:1.0 на машину командой docker pull"
-  solve docker pull localhost:5000/hp-course/stock:1.0
-  accept cmd "docker pull localhost:5000/hp-course/stock:1.0" ok
-  accept cmd "docker image pull localhost:5000/hp-course/stock:1.0" ok
-  check live docker image inspect hp-course/stock:latest localhost:5000/hp-course/stock:1.0 >/dev/null
+  say "Верни тег localhost:5000/stock:1.0 на машину командой docker pull"
+  solve docker pull localhost:5000/stock:1.0
+  accept cmd "docker pull localhost:5000/stock:1.0" ok
+  accept cmd "docker image pull localhost:5000/stock:1.0" ok
+  check live docker image inspect stock:latest localhost:5000/stock:1.0 >/dev/null
   neutral ls cat pwd cd
   hint output "pull access denied" say "С какого реестра Docker пытается скачать образ? Проверь адрес и репозиторий в имени."
-  on pass say "Docker получил тег из твоего реестра. Слои hp-course/stock уже есть на машине, поэтому скачивать их повторно не пришлось."
+  on pass say "Docker получил тег из твоего реестра. Слои stock уже есть на машине, поэтому скачивать их повторно не пришлось."
 
 stage
-  say "Запусти склад в фоне из localhost:5000/hp-course/stock:1.0. Дай контейнеру имя hp-registry-stock"
-  solve docker run -d --name hp-registry-stock localhost:5000/hp-course/stock:1.0
-  check live [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' hp-registry-stock)" = 'true localhost:5000/hp-course/stock:1.0' ]
+  say "Запусти склад в фоне из localhost:5000/stock:1.0. Дай контейнеру имя hp-registry-stock"
+  solve docker run -d --name hp-registry-stock localhost:5000/stock:1.0
+  check live [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' hp-registry-stock)" = 'true localhost:5000/stock:1.0' ]
   neutral ls cat pwd cd
 
 stage
-  say "Удали учебные контейнеры hp-registry, hp-registry-stock и локальный тег localhost:5000/hp-course/stock:1.0. Сохрани hp-course/stock:latest"
+  say "Удали учебные контейнеры hp-registry, hp-registry-stock и локальный тег localhost:5000/stock:1.0. Сохрани stock:latest"
   solve:
     docker rm -fv hp-registry hp-registry-stock
-    docker rmi localhost:5000/hp-course/stock:1.0
-  check live docker image inspect hp-course/stock:latest >/dev/null 2>&1 && ! docker container inspect hp-registry >/dev/null 2>&1 && ! docker container inspect hp-registry-stock >/dev/null 2>&1 && ! docker image inspect localhost:5000/hp-course/stock:1.0 >/dev/null 2>&1
+    docker rmi localhost:5000/stock:1.0
+  check live docker image inspect stock:latest >/dev/null 2>&1 && ! docker container inspect hp-registry >/dev/null 2>&1 && ! docker container inspect hp-registry-stock >/dev/null 2>&1 && ! docker image inspect localhost:5000/stock:1.0 >/dev/null 2>&1
   on pass say "Учебный реестр остановлен, его порт снова свободен."
 
 exec finale
