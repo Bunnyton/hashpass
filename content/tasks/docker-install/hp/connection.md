@@ -6,7 +6,8 @@
 - **Таблица контейнеров**, даже пустая: доступ уже есть. Полностью закрой
   HashPass, запусти его заново и снова открой задание.
 - **permission denied** при доступе к сокету Docker: добавь свою учётную
-  запись в группу Docker командой `sudo usermod -aG docker "$USER"`.
-  Вернись в задание и повтори `docker ps`.
+  запись в группу `docker` командой `sudo usermod -aG docker "$USER"`.
+  Это позволит работать с контейнерами без `sudo`. Выйди из учётной записи
+  Linux, войди снова, открой задание и повтори `docker ps`.
 - **Cannot connect to the Docker daemon**: запусти службу Docker на хосте
   командой `sudo systemctl start docker`. Затем повтори проверку на хосте.
