@@ -593,3 +593,33 @@ def test_catalog_reload_discards_obsolete_queued_rows(tmp_path, change):
             await pilot.press("q")
 
     asyncio.run(drive())
+
+
+@pytest.mark.tier1
+def test_failed_task_launch_keeps_menu_open(tmp_path, monkeypatch):
+    from contextlib import nullcontext  # noqa: PLC0415
+
+    app = PoolTUI(_env(tmp_path), "http://pool.example", "stud", "tok")
+    ref = "bunnyton/docker-multistage:1"
+    app.client = _StubClient([{"number": 12, "ref": ref, "available": True, "digest": ""}])
+    app._autoload = False  # noqa: SLF001
+    monkeypatch.setattr(app, "suspend", nullcontext)
+
+    error = "Docker Engine хоста недоступен"
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError(error)
+
+    monkeypatch.setattr("hashpass.cli.cmd_pool_run", fail)
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.rows[0].state = "готово"
+            _cursor_to(app, ref)
+            await pilot.press("enter")
+            assert any("Docker Engine хоста недоступен" in note.message for note in app._notifications)  # noqa: SLF001
+            assert not app._paused  # noqa: SLF001
+            await pilot.press("q")
+
+    asyncio.run(drive())

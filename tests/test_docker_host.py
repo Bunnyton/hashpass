@@ -38,7 +38,7 @@ def test_install_lesson_uses_host_console_and_host_checks(tmp_path, monkeypatch)
 
     monkeypatch.setattr("hashpass.host_console.host_console", console)
     monkeypatch.setattr(cli, "_interactive_console", lambda *_args, **_kw: pytest.fail("guest console"))
-    local = SimpleNamespace(get=lambda _: SimpleNamespace(taskfile_path="Taskfile", build_key="built"))
+    local = SimpleNamespace(get=lambda _: SimpleNamespace(taskfile_path="Taskfile", build_key="built", layer=root))
     _run_task(SimpleNamespace(work=tmp_path), "bunnyton/docker-install:1", local, _default_io())
     assert len(observed) == 1
 
@@ -99,7 +99,7 @@ def test_host_preparation_rejects_an_incompatible_socket_before_loading_images(t
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + ":/usr/bin:/bin")
     with pytest.raises(RuntimeError, match="Docker Engine"):
-        prepare_host_lesson(root, tmp_path / "lesson")
+        prepare_host_lesson(root, tmp_path / "lesson", root)
 
 
 def test_foreign_pool_cannot_enable_host_mode_using_the_official_name(tmp_path):
@@ -140,3 +140,33 @@ def test_host_lesson_uses_only_the_grader_verified_for_its_image(tmp_path, monke
     (grader / "task-meta.json").write_text("replacement checks")
     with pytest.raises(RuntimeError, match="официального курса"):
         HostLesson.open(ref, root, tmp_path / "another-lesson", store)
+
+
+@pytest.mark.parametrize("name", ["busybox", "alpine"])
+def test_course_reuses_installed_native_base_without_overwriting_its_tag(tmp_path, name):
+    from hashpass.host_docker import _install_image  # noqa: PLC0415
+
+    archive = tmp_path / f"{name}.tar.gz"
+    docker = tmp_path / "docker"
+    docker.write_text(
+        '#!/bin/sh\n'
+        'if [ "$2" = inspect ]; then exit 0; fi\n'
+        'exit 1\n'
+    )
+    docker.chmod(0o755)
+    _install_image(archive, {"PATH": str(tmp_path)}, "amd64")
+
+
+def test_later_lesson_does_not_prepare_its_parents_images(tmp_path, monkeypatch):
+    from hashpass.host_docker import prepare_host_lesson  # noqa: PLC0415
+
+    root = tmp_path / "root"
+    (root / "home/student").mkdir(parents=True)
+    inherited = root / "usr/local/share/hp-docker/images"
+    inherited.mkdir(parents=True)
+    (inherited / "busybox.tar.gz").touch()
+    layer = tmp_path / "multistage"
+    layer.mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path))
+    (tmp_path / "rsync").symlink_to("/usr/bin/rsync")
+    prepare_host_lesson(root, tmp_path / "lesson", layer)

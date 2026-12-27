@@ -1,5 +1,4 @@
 """Prepare the official Docker lessons for the local Docker Engine."""
-import hashlib
 import json
 import os
 import subprocess
@@ -49,16 +48,11 @@ def _trusted_lesson(store: ImageStore, ref: str) -> bool:
     return True
 
 
-def _image_id(ref: str, env: dict[str, str]) -> str:
-    result = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", ref],
-                            env=env, capture_output=True, text=True, check=False)
-    return result.stdout.strip() if result.returncode == 0 else ""
-
-
 def _install_image(archive: Path, env: dict[str, str], arch: str) -> None:
     name = archive.name.removesuffix(".tar.gz")
     tag = {"wiki-new": "wiki:new", "registry": "registry:2"}.get(name, f"{name}:latest")
-    current = _image_id(tag, env)
+    if subprocess.run(["docker", "image", "inspect", tag], env=env, capture_output=True, check=False).returncode == 0:
+        return
     with tarfile.open(archive) as tar:
         [manifest] = json.load(tar.extractfile("manifest.json"))
         tags = [value.removeprefix("docker.io/library/") for value in manifest["RepoTags"]]
@@ -66,12 +60,6 @@ def _install_image(archive: Path, env: dict[str, str], arch: str) -> None:
         if tags != [tag] or json.loads(config)["architecture"] != arch:
             msg = f"{archive.name}: ожидался учебный образ {tag} для {arch}"
             raise ValueError(msg)
-        wanted = "sha256:" + hashlib.sha256(config).hexdigest()
-    if current and current == wanted:
-        return
-    if current:
-        msg = f"Тег {tag} уже принадлежит другому образу на хосте. Освободите учебный тег перед запуском."
-        raise RuntimeError(msg)
     subprocess.run(["docker", "load", "--input", str(archive)], env=env, check=True)
 
 
@@ -98,7 +86,7 @@ class HostLesson:
         if os.geteuid() == 0:
             msg = "Запустите курс Docker от обычного пользователя хоста."
             raise RuntimeError(msg)
-        return cls(directory, prepare_host_lesson(rootfs, directory))
+        return cls(directory, prepare_host_lesson(rootfs, directory, store.get(ref).layer))
 
     def console(self, port: int) -> None:
         host_console.host_console(self.directory, port, env=self.env)
@@ -109,7 +97,7 @@ class HostLesson:
                               stderr=subprocess.DEVNULL, check=False).returncode
 
 
-def prepare_host_lesson(rootfs: Path, directory: Path) -> dict[str, str]:
+def prepare_host_lesson(rootfs: Path, directory: Path, layer: Path) -> dict[str, str]:
     """Copy the exercise files and load native images using the student's local daemon."""
     directory.mkdir(mode=0o700, parents=True)
     env = {**os.environ, "DOCKER_HOST": "unix:///var/run/docker.sock",
@@ -122,7 +110,7 @@ def prepare_host_lesson(rootfs: Path, directory: Path) -> dict[str, str]:
     if not os.access(home, os.R_OK | os.X_OK):
         copy = ["sudo", *copy, "--owner", "--group", f"--chown={os.getuid()}:{os.getgid()}"]
     subprocess.run([*copy, str(home) + "/", str(directory) + "/"], check=True)
-    archives = sorted((rootfs / _ASSETS / "images").glob("*.tar.gz"))
+    archives = sorted((layer / _ASSETS / "images").glob("*.tar.gz"))
     if archives:
         msg = "Docker Engine хоста недоступен. Сначала пройдите задание docker-install."
         try:

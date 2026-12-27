@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -1278,12 +1279,16 @@ class PoolTUI(App):
         # reuse cli._now_iso (time.strftime needs a format string).
         io = Io(read=_read_line, write=lambda s: sys.stdout.write(s),  # noqa: PLW0108
                 clock=_now_iso)
-        with self.suspend(), self.downloads_paused():
-            self._task_frame_start(row)
-            if self._online:
-                cmd_pool_run(self.env, row.ref, io, update=update)
-            else:
-                _run_pool_task(self.env, self.url, self.user, self.token, row.ref, io, cached_only=True)
+        try:
+            with self.suspend(), self.downloads_paused():
+                self._task_frame_start(row)
+                if self._online:
+                    cmd_pool_run(self.env, row.ref, io, update=update)
+                else:
+                    _run_pool_task(self.env, self.url, self.user, self.token, row.ref, io, cached_only=True)
+        except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+            self.notify(escape(str(exc)), title=row.ref, severity="error", timeout=10)
+            return
         # Textual's alt-screen buffer resumes on __exit__ — TUI is instantly back
         if self._online:
             self._reload_catalog()
