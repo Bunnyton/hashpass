@@ -1,72 +1,46 @@
-# docker-registry — свой реестр образов: registry:2 на порту 5000 → образ stock отправлен в него
-# с меткой 1.0 (имя с адресом реестра; доза registry.md, когда docker полез на docker.io) →
-# адресный тег удалён локально, восстановлен через pull и использован для запуска склада.
-# Локальный stock:latest нужен в следующих заданиях.
-
 image docker-registry:1
 from docker-multistage:1
 
 run rm -rf /home/student/recipes
-
 hidden hp
 
 settings
   pager on
 
-say "Новый склад «Пельменя» собран в образ stock. Команда хочет хранить свои образы у себя. Значит, будет свой Docker Hub."
 read brief.md
 
 stage
-  say "Подними свой реестр образов: контейнер hp-registry из образа registry:2 в фоне, на порту 5000 только для этой машины"
-  solve docker run -d --name hp-registry -p 127.0.0.1:5000:5000 registry:2
-  check live [ "$(docker port hp-registry 5000/tcp)" = 127.0.0.1:5000 ] && curl -fs http://127.0.0.1:5000/v2/ >/dev/null
-  neutral ls cat pwd cd
-  on pass say "Реестр отвечает на http://localhost:5000/v2/ — у него HTTP-интерфейс, как у Docker Hub. Пока он пуст."
-  hint output "port is already allocated" say "Порт 5000 машины уже занят. Чем? docker ps."
-  hint tries 5 say "Реестр внутри контейнера слушает порт 5000. Как пробросить порт наружу — ты знаешь."
-
-stage
-  say "Отправь образ stock в свой реестр с меткой 1.0"
+  say "Сравни ID BusyBox по короткому и полному имени Docker Hub"
   solve:
-    docker tag stock localhost:5000/stock:1.0
-    docker push localhost:5000/stock:1.0
-  check live curl -fs http://127.0.0.1:5000/v2/stock/tags/list | grep -q '"1.0"'
-  neutral ls cat pwd cd
-  on pass say "Список меток в реестре: curl http://localhost:5000/v2/stock/tags/list. Через месяц там будут 1.0, 1.1, 2.0 — и вернуться к любой версии можно за минуту."
-  hint output "docker.io" read registry.md
-  hint output "does not exist locally" say "Образа с таким именем у тебя нет. docker images — какие имена есть? Новое имя образу даёт docker tag."
-  hint tries 5 say "Что docker images показывает в колонках REPOSITORY и TAG? Куда, по имени, docker будет отправлять образ?"
+    docker image ls -q busybox
+    docker image ls -q docker.io/library/busybox:latest
+  accept cmd "docker image ls -q docker.io/library/busybox:latest" ok
+  accept cmd "docker images -q docker.io/library/busybox:latest" ok
+  accept output "[0-9a-f]{12}"
+  on pass say "Короткое busybox и полное docker.io/library/busybox:latest обозначают один образ."
 
 stage
-  say "Сними локальный тег localhost:5000/stock:1.0. Сохрани stock:latest для следующих заданий"
-  on enter read rmi.md
-  solve docker rmi localhost:5000/stock:1.0
-  check live docker image inspect stock:latest >/dev/null 2>&1 && ! docker image inspect localhost:5000/stock:1.0 >/dev/null 2>&1
-  neutral ls cat pwd cd
-  on pass say "Локально остался stock:latest. В реестре версия 1.0 по-прежнему доступна."
-
-stage
-  say "Верни тег localhost:5000/stock:1.0 на машину командой docker pull"
-  solve docker pull localhost:5000/stock:1.0
-  accept cmd "docker pull localhost:5000/stock:1.0" ok
-  accept cmd "docker image pull localhost:5000/stock:1.0" ok
-  check live docker image inspect stock:latest localhost:5000/stock:1.0 >/dev/null
-  neutral ls cat pwd cd
-  hint output "pull access denied" say "С какого реестра Docker пытается скачать образ? Проверь адрес и репозиторий в имени."
-  on pass say "Docker получил тег из твоего реестра. Слои stock уже есть на машине, поэтому скачивать их повторно не пришлось."
-
-stage
-  say "Запусти склад в фоне из localhost:5000/stock:1.0. Дай контейнеру имя hp-registry-stock"
-  solve docker run -d --name hp-registry-stock localhost:5000/stock:1.0
-  check live [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' hp-registry-stock)" = 'true localhost:5000/stock:1.0' ]
-  neutral ls cat pwd cd
-
-stage
-  say "Удали учебные контейнеры hp-registry, hp-registry-stock и локальный тег localhost:5000/stock:1.0. Сохрани stock:latest"
+  say "Скачай ORAS из GitHub Container Registry и выведи версию программы"
+  on enter read registry.md
   solve:
-    docker rm -fv hp-registry hp-registry-stock
-    docker rmi localhost:5000/stock:1.0
-  check live docker image inspect stock:latest >/dev/null 2>&1 && ! docker container inspect hp-registry >/dev/null 2>&1 && ! docker container inspect hp-registry-stock >/dev/null 2>&1 && ! docker image inspect localhost:5000/stock:1.0 >/dev/null 2>&1
-  on pass say "Учебный реестр остановлен, его порт снова свободен."
+    docker pull ghcr.io/oras-project/oras:v1.2.3
+    docker run --rm ghcr.io/oras-project/oras:v1.2.3 version
+  accept cmd "docker run ghcr.io/oras-project/oras:v1.2.3 version" ok
+  accept output "Version:\s+1\.2\.3"
+  on pass say "Адрес ghcr.io в имени указал Docker, где взять программу."
+
+stage
+  say "Узнай, для каких платформ Kubernetes публикует образ pause:3.10"
+  on enter read platforms.md
+  solve docker manifest inspect registry.k8s.io/pause:3.10
+  accept cmd "docker manifest inspect registry.k8s.io/pause:3.10" ok
+  accept output "architecture"
+  on pass say "В списке есть amd64 и arm64. При скачивании Docker выбрал бы вариант для твоей машины."
+
+stage
+  say "Удали скачанную для упражнения копию ORAS"
+  solve docker rmi ghcr.io/oras-project/oras:v1.2.3
+  check live docker image ls -q >/dev/null && ! docker image inspect ghcr.io/oras-project/oras:v1.2.3 >/dev/null 2>&1
+  on pass say "Локальная копия удалена. Та же версия по-прежнему доступна на ghcr.io."
 
 exec finale

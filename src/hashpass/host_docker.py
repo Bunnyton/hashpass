@@ -10,14 +10,14 @@ from hashpass.pool import POOL_URL
 from hashpass.registry.refs import closure_refs
 from hashpass.taskdigest import task_digest
 
-_PUBLIC_IMAGES = ("alpine", "busybox", "registry:2")
+_PUBLIC_IMAGES = ("alpine", "busybox")
 _LESSONS = {
     "docker-install": (), "docker-run": (),
     "docker-web": ("wiki",), "docker-ports": ("wiki", "wiki:new"), "docker-volume": ("wiki",),
     "docker-db": ("redis",), "docker-build": ("busybox",), "docker-layers": ("wiki", "busybox"),
     "docker-debug": ("billing",), "docker-network": ("stock", "shopfront", "busybox"),
     "docker-compose": ("stock", "shopfront"), "docker-multistage": ("busybox",),
-    "docker-registry": ("registry:2", "stock"), "docker-inside": ("alpine",),
+    "docker-registry": ("busybox",), "docker-inside": ("alpine",),
     "docker-limits": ("thumbs", "cruncher"), "docker-caps": ("pinger", "files"),
     "compose-health": ("orders-db", "orders-app"), "compose-config": ("busybox",),
     "compose-scale": ("stock", "shopfront"),

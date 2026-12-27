@@ -17,7 +17,6 @@ NEEDED = {
     "docker-debug": {"billing"},
     "docker-network": {"stock", "shopfront"},
     "docker-compose": {"stock", "shopfront"},
-    "docker-registry": {"stock"},
     "docker-limits": {"thumbs", "cruncher"},
     "docker-caps": {"pinger", "files"},
     "compose-health": {"orders-db", "orders-app"},

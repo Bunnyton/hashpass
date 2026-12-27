@@ -150,6 +150,7 @@ def test_host_lesson_uses_only_the_grader_verified_for_its_image(tmp_path, monke
     ("compose-scale", "stock hp-course/shopfront", []),
     ("docker-debug", "", ["docker load -i course-images/billing.tar.gz"]),
     ("docker-network", "busybox hp-course/shopfront", ["docker build -t stock course-images/stock"]),
+    ("docker-registry", "", ["docker pull busybox"]),
     ("docker-run", "", []),
 ])
 def test_host_preflight_only_offers_missing_lesson_images(tmp_path, monkeypatch, case):

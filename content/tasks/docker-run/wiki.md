@@ -10,12 +10,11 @@ tags: docker, контейнеры, образы, основы
 
 ## Подготовка к курсу
 
-В терминале хоста скачай Alpine для первого контейнера, BusyBox для сборок и сетевых команд, Registry для собственного реестра и Redis для базы данных.
+В терминале хоста скачай Alpine для первого контейнера, BusyBox для сборок и сетевых команд и Redis для базы данных.
 
 ```sh
 docker pull alpine
 docker pull busybox
-docker pull registry:2
 docker pull redis:7-alpine
 docker image ls
 ```

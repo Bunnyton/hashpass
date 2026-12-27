@@ -10,12 +10,10 @@
 ```sh
 docker pull alpine
 docker pull busybox
-docker pull registry:2
 docker pull redis:7-alpine
 docker image ls
 ```
 
 Alpine понадобится для первого контейнера, BusyBox — для
-сборок и сетевых команд, Registry — для своего реестра,
-Redis — для упражнения с базой данных.
-У имени `registry:2` часть после двоеточия — тег образа.
+сборок и сетевых команд, Redis — для упражнения с базой данных.
+У имени `redis:7-alpine` часть после двоеточия — тег образа.

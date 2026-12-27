@@ -14,12 +14,11 @@ stage
   solve:
     docker pull alpine
     docker pull busybox
-    docker pull registry:2
     docker pull redis:7-alpine
     docker image ls
   accept cmd "docker image ls" ok
   accept cmd "docker images" ok
-  check live docker image inspect alpine busybox registry:2 redis:7-alpine >/dev/null
+  check live docker image inspect alpine busybox redis:7-alpine >/dev/null
 
 stage
   say "Узнай, какая система стоит внутри контейнера из образа alpine. Дай контейнеру имя hp-alpine"

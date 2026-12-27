@@ -57,7 +57,7 @@ LAST_USE = {
     "docker-layers": ["hp-course/shop", "hp-course/wiki"],
     "docker-debug": ["hp-course/billing"],
     "docker-multistage": ["hp-course/site"],
-    "docker-registry": ["localhost:5000/stock:1.0"],
+    "docker-registry": ["ghcr.io/oras-project/oras:v1.2.3"],
     "docker-limits": ["hp-course/thumbs", "hp-course/cruncher"],
     "docker-caps": ["hp-course/pinger", "hp-course/files"],
     "compose-health": ["hp-course/orders-db", "hp-course/orders-app"],
@@ -75,19 +75,18 @@ def test_final_image_cleanup_matches_last_use(lesson):
                    for tag in shlex.split(line)[2:]]
         if i == len(stages) - 1:
             assert sorted(removed) == sorted(expected)
-        elif removed:
-            assert lesson.name == "docker-registry" and removed == expected
+        else:
+            assert not removed
 
-    # Containers are gone. Only the original stock tag survives the registry lesson.
+    # The cleanup cannot pass while a targeted tag is still installed.
     if expected:
         docker = (
             'docker() { [ "$1 $2" = "image ls" ] && return 0; [ "$1 $2" = "image inspect" ] && '
-            '{ [ "$3" = "$remaining" ] || [ "$3" = "$keep" ]; }; }\n'
+            '[ "$3" = "$remaining" ]; }\n'
         )
-        keep = "stock:latest" if lesson.name == "docker-registry" else ""
         for remaining in ["", *expected]:
             rc = subprocess.run(["sh", "-c", docker + stages[-1].check_live],
-                                env={"keep": keep, "remaining": remaining}, check=False).returncode
+                                env={"remaining": remaining}, check=False).returncode
             assert (rc == 0) == (remaining == ""), remaining
 
         offline = "docker() { return 1; }\n" + stages[-1].check_live
