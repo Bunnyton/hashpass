@@ -51,18 +51,18 @@ def test_host_course_accepts_normal_foreground_docker_commands():
 
 
 LAST_USE = {
-    "docker-ports": ["hp-course/wiki:new"],
-    "docker-db": ["hp-course/redis"],
-    "docker-build": ["hp-course/greeter"],
-    "docker-layers": ["hp-course/shop", "hp-course/wiki"],
-    "docker-debug": ["hp-course/billing"],
-    "docker-multistage": ["hp-course/site"],
+    "docker-ports": ["wiki:new"],
+    "docker-db": ["redis"],
+    "docker-build": ["greeter"],
+    "docker-layers": ["shop", "wiki"],
+    "docker-debug": ["billing"],
+    "docker-multistage": ["site"],
     "docker-registry": ["ghcr.io/oras-project/oras:v1.2.3"],
-    "docker-limits": ["hp-course/thumbs", "hp-course/cruncher"],
-    "docker-caps": ["hp-course/pinger", "hp-course/files"],
-    "compose-health": ["hp-course/orders-db", "hp-course/orders-app"],
-    "compose-config": ["hp-course/blog"],
-    "compose-scale": ["stock", "hp-course/shopfront"],
+    "docker-limits": ["thumbs", "cruncher"],
+    "docker-caps": ["pinger", "files"],
+    "compose-health": ["orders-db", "orders-app"],
+    "compose-config": ["blog"],
+    "compose-scale": ["stock", "shopfront"],
 }
 
 

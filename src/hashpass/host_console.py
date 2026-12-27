@@ -30,7 +30,7 @@ def host_console(directory: Path, grade_port: int, *, env: dict[str, str]) -> No
             "HP_TRANSCRIPT": transcript,
         }
         command = shlex.join(
-            ["/bin/bash", "--noprofile", "--rcfile", str(_RUNTIME / "etc/hp-bashrc"), "-i"]
+            ["/bin/bash", "--noprofile", "--rcfile", str(_RUNTIME.with_name("host-bashrc")), "-i"]
         )
         # util-linux script supplies a controlling PTY for sudo, editors and Docker -it.
         # A nonzero exit is valid when the student leaves the shell after a failed command.

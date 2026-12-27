@@ -145,11 +145,11 @@ def test_host_lesson_uses_only_the_grader_verified_for_its_image(tmp_path, monke
 @pytest.mark.parametrize("case", [
     ("docker-multistage", "", ["docker pull busybox"]),
     ("docker-multistage", "busybox", []),
-    ("docker-ports", "hp-course/wiki busybox", ["docker build -t hp-course/wiki:new course-images/wiki-new"]),
-    ("docker-db", "", ["docker pull redis:7-alpine", "docker build -t hp-course/redis course-images/redis"]),
-    ("compose-scale", "stock hp-course/shopfront", []),
+    ("docker-ports", "wiki busybox", ["docker build -t wiki:new course-images/wiki-new"]),
+    ("docker-db", "", ["docker pull redis:7-alpine", "docker build -t redis course-images/redis"]),
+    ("compose-scale", "stock shopfront", []),
     ("docker-debug", "", ["docker load -i course-images/billing.tar.gz"]),
-    ("docker-network", "busybox hp-course/shopfront", ["docker build -t stock course-images/stock"]),
+    ("docker-network", "busybox shopfront", ["docker build -t stock course-images/stock"]),
     ("docker-registry", "", ["docker pull busybox"]),
     ("docker-run", "", []),
 ])
@@ -160,7 +160,7 @@ def test_host_preflight_only_offers_missing_lesson_images(tmp_path, monkeypatch,
     root = tmp_path / "root"
     (root / "home/student").mkdir(parents=True)
     assets = root / "usr/local/share/hp-docker/build"
-    for name in ("wiki", "wiki-new", "redis", "stock:latest", "shopfront"):
+    for name in ("wiki:latest", "wiki:new", "redis:latest", "stock:latest", "shopfront:latest"):
         (assets / name).mkdir(parents=True)
         (assets / name / "Dockerfile").write_text("FROM busybox")
     legacy = root / "usr/local/share/hp-docker/images"

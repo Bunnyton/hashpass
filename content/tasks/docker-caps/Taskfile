@@ -6,8 +6,8 @@ image docker-caps:1
 from docker-multistage:1
 
 run rm -rf /home/student/recipes
-copy data/pinger-src /usr/local/share/hp-docker/build/pinger
-copy data/files-src /usr/local/share/hp-docker/build/files
+copy data/pinger-src /usr/local/share/hp-docker/build/pinger:latest
+copy data/files-src /usr/local/share/hp-docker/build/files:latest
 copy hp/caps /home/student/.hp-checks/caps
 
 hidden hp
@@ -19,8 +19,8 @@ say "Безопасник «Пельменя» прочитал отчёт пр�
 read brief.md
 
 stage
-  say "Запусти сторож связи — образ hp-course/pinger — в фоне под именем hp-pinger: все привилегии ядра сбрось и оставь одну, без которой он не работает"
-  solve docker run -d --name hp-pinger --cap-drop ALL --cap-add NET_RAW hp-course/pinger
+  say "Запусти сторож связи — образ pinger — в фоне под именем hp-pinger: все привилегии ядра сбрось и оставь одну, без которой он не работает"
+  solve docker run -d --name hp-pinger --cap-drop ALL --cap-add NET_RAW pinger
   check live sh "$HP_WORKDIR/.hp-checks/caps" hp-pinger NET_RAW "bytes from"
   neutral ls cat pwd cd
   on pass say "Взломают pinger — у взломщика будет root, который умеет только пинговать: ни файлы чужие тронуть, ни сеть перенастроить."
@@ -30,8 +30,8 @@ stage
   hint tries 10 say "Пинг шлёт «сырые» сетевые пакеты. Какая привилегия в man 7 capabilities про RAW?"
 
 stage
-  say "Файловый сервис files при старте отдаёт свой каталог /data пользователю nobody. Запусти образ hp-course/files в фоне под именем hp-files по тому же правилу"
-  solve docker run -d --name hp-files --cap-drop ALL --cap-add CHOWN hp-course/files
+  say "Файловый сервис files при старте отдаёт свой каталог /data пользователю nobody. Запусти образ files в фоне под именем hp-files по тому же правилу"
+  solve docker run -d --name hp-files --cap-drop ALL --cap-add CHOWN files
   check live sh "$HP_WORKDIR/.hp-checks/caps" hp-files CHOWN "отдан пользователю nobody"
   neutral ls cat pwd cd
   on pass say "Правило работает и наоборот: --privileged даёт контейнеру все привилегии сразу — и почти всю машину в придачу. Его ставят, только когда без него никак, и всегда с вопросом «зачем?»."
@@ -40,10 +40,10 @@ stage
   hint tries 5 say "Что files пишет в журнал перед тем, как упасть?"
 
 stage
-  say "Удали контейнеры hp-pinger и hp-files, затем образы hp-course/pinger и hp-course/files"
+  say "Удали контейнеры hp-pinger и hp-files, затем образы pinger и files"
   solve:
     docker rm -fv hp-pinger hp-files
-    docker rmi hp-course/pinger hp-course/files
-  check live docker image ls -q >/dev/null && ! docker container inspect hp-pinger >/dev/null 2>&1 && ! docker container inspect hp-files >/dev/null 2>&1 && ! docker image inspect hp-course/pinger >/dev/null 2>&1 && ! docker image inspect hp-course/files >/dev/null 2>&1
+    docker rmi pinger files
+  check live docker image ls -q >/dev/null && ! docker container inspect hp-pinger >/dev/null 2>&1 && ! docker container inspect hp-files >/dev/null 2>&1 && ! docker image inspect pinger >/dev/null 2>&1 && ! docker image inspect files >/dev/null 2>&1
 
 exec finale

@@ -7,8 +7,8 @@ image docker-limits:1
 from docker-multistage:1
 
 run rm -rf /home/student/recipes
-copy data/thumbs-src /usr/local/share/hp-docker/build/thumbs
-copy data/cruncher-src /usr/local/share/hp-docker/build/cruncher
+copy data/thumbs-src /usr/local/share/hp-docker/build/thumbs:latest
+copy data/cruncher-src /usr/local/share/hp-docker/build/cruncher:latest
 
 hidden hp
 
@@ -19,8 +19,8 @@ say "Сервер «Пельменя» по ночам встаёт колом: 
 read brief.md
 
 stage
-  say "Запусти сервис превью — образ hp-course/thumbs — в фоне под именем hp-thumbs так, чтобы он не мог занять больше 64 МБ памяти"
-  solve docker run -d --name hp-thumbs --memory 64m hp-course/thumbs
+  say "Запусти сервис превью — образ thumbs — в фоне под именем hp-thumbs так, чтобы он не мог занять больше 64 МБ памяти"
+  solve docker run -d --name hp-thumbs --memory 64m thumbs
   check live [ "$(docker inspect -f '{{.HostConfig.Memory}}' hp-thumbs 2>/dev/null)" = 67108864 ]
   neutral ls cat pwd cd
   on pass say "Лимит записан ядру: в /sys/fs/cgroup/memory.max внутри контейнера теперь 67108864. Посмотри, что thumbs пишет в журнал, — он копит фото."
@@ -43,9 +43,9 @@ stage
   hint tries 5 say "Код завершения видно в docker ps -a, в колонке STATUS."
 
 stage
-  say "Сервис cruncher съедает ядро процессора целиком. Запусти образ hp-course/cruncher в фоне под именем hp-cruncher, не больше чем на половину ядра, и посмотри его нагрузку в docker stats"
+  say "Сервис cruncher съедает ядро процессора целиком. Запусти образ cruncher в фоне под именем hp-cruncher, не больше чем на половину ядра, и посмотри его нагрузку в docker stats"
   solve:
-    docker run -d --name hp-cruncher --cpus 0.5 hp-course/cruncher
+    docker run -d --name hp-cruncher --cpus 0.5 cruncher
     docker stats --no-stream hp-cruncher
   accept cmd "docker stats"
   check live [ "$(docker inspect -f '{{.HostConfig.NanoCpus}}' hp-cruncher 2>/dev/null)" = 500000000 ]
@@ -56,10 +56,10 @@ stage
   hint tries 5 say "Что пишет docker run --help про cpus?"
 
 stage
-  say "Удали контейнеры hp-thumbs и hp-cruncher, затем образы hp-course/thumbs и hp-course/cruncher"
+  say "Удали контейнеры hp-thumbs и hp-cruncher, затем образы thumbs и cruncher"
   solve:
     docker rm -fv hp-thumbs hp-cruncher
-    docker rmi hp-course/thumbs hp-course/cruncher
-  check live docker image ls -q >/dev/null && ! docker container inspect hp-thumbs >/dev/null 2>&1 && ! docker container inspect hp-cruncher >/dev/null 2>&1 && ! docker image inspect hp-course/thumbs >/dev/null 2>&1 && ! docker image inspect hp-course/cruncher >/dev/null 2>&1
+    docker rmi thumbs cruncher
+  check live docker image ls -q >/dev/null && ! docker container inspect hp-thumbs >/dev/null 2>&1 && ! docker container inspect hp-cruncher >/dev/null 2>&1 && ! docker image inspect thumbs >/dev/null 2>&1 && ! docker image inspect cruncher >/dev/null 2>&1
 
 exec finale

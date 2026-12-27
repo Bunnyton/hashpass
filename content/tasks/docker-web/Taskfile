@@ -6,19 +6,19 @@
 image docker-web:1
 from docker-run:1
 
-copy data/wiki-src /usr/local/share/hp-docker/build/wiki
+copy data/wiki-src /usr/local/share/hp-docker/build/wiki:latest
 
 hidden hp
 
 settings
   pager on
 
-say "В образе hp-course/wiki — внутренняя вики отдела. Там, говорят, есть всё — даже пароль от Wi-Fi."
+say "В образе wiki — внутренняя вики отдела. Там, говорят, есть всё — даже пароль от Wi-Fi."
 read brief.md
 
 stage
   say "Запусти вики в фоне под именем hp-wiki и открой её в браузере"
-  solve docker run -d --name hp-wiki -p 8080:80 hp-course/wiki
+  solve docker run -d --name hp-wiki -p 8080:80 wiki
   check live docker port hp-wiki 80/tcp | sed 's/.*://' | while read p; do curl -fs "http://127.0.0.1:$p/"; done | grep -q "Вики отдела"
   neutral ls cat pwd cd
   on pass say "Порт машины слева, порт контейнера справа: так на одной машине уживаются десяток сайтов, и каждый уверен, что он на 80-м."
@@ -48,7 +48,7 @@ stage
   accept cmd "docker container rm"
   check live ! docker container inspect hp-wiki >/dev/null 2>&1
   neutral ls cat pwd cd
-  on pass say "Контейнер удалён, порт свободен, а образ hp-course/wiki остался на машине."
+  on pass say "Контейнер удалён, порт свободен, а образ wiki остался на машине."
   hint output "No such container" say "Имя или ID контейнера — в списке работающих контейнеров."
   hint tries 5 say "Запустить — run. А как остановить? docker --help знает."
 

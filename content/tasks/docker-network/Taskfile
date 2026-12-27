@@ -9,7 +9,7 @@ from docker-debug:1
 
 run rm -rf /home/student/billing
 copy data/stock-src /usr/local/share/hp-docker/build/stock:latest
-copy data/shopfront-src /usr/local/share/hp-docker/build/shopfront
+copy data/shopfront-src /usr/local/share/hp-docker/build/shopfront:latest
 
 hidden hp
 
@@ -44,8 +44,8 @@ stage
   hint tries 5 say "В какой сети склад, а в какой — твой busybox? docker inspect hp-stock покажет сети склада."
 
 stage
-  say "Запусти витрину из образа hp-course/shopfront под именем hp-shopfront так, чтобы её страница показывала остатки склада, и открой её в браузере"
-  solve docker run -d --name hp-shopfront --network hp-shop -p 8081:80 hp-course/shopfront
+  say "Запусти витрину из образа shopfront под именем hp-shopfront так, чтобы её страница показывала остатки склада, и открой её в браузере"
+  solve docker run -d --name hp-shopfront --network hp-shop -p 8081:80 shopfront
   check live docker port hp-shopfront 80/tcp | sed 's/.*://' | while read p; do curl -fs "http://127.0.0.1:$p/"; done | grep -q "42 шт."
   neutral ls cat pwd cd
   on pass say "Наружу смотрит только витрина, склад спрятан в сети hp-shop. Так и строят сервисы: открыто ровно то, что нужно людям."

@@ -19,9 +19,9 @@ say "Чужие образы ты запускать умеешь. Пора со
 read brief.md
 
 stage
-  say "Собери из ./greeter образ с именем hp-course/greeter"
-  solve docker build -t hp-course/greeter "$HP_WORKDIR/greeter"
-  check live docker image inspect hp-course/greeter
+  say "Собери из ./greeter образ с именем greeter"
+  solve docker build -t greeter "$HP_WORKDIR/greeter"
+  check live docker image inspect greeter
   neutral ls cat pwd cd
   on pass say "Каждая инструкция Dockerfile — слой образа. Собери ещё раз: ничего не поменялось — слои возьмутся из кэша."
   hint output "requires 1 argument" say "docker build ждёт последним аргументом каталог, в котором лежит Dockerfile."
@@ -32,33 +32,33 @@ stage
 
 stage
   say "Запусти контейнер из своего образа"
-  solve docker run --rm hp-course/greeter
+  solve docker run --rm greeter
   accept cmd "docker run" ok
   accept output "Hello, world"
   neutral ls cat pwd cd
   on pass say "Контейнер выполнил CMD из Dockerfile — то, что образ делает, когда его просто запускают по имени."
-  hint tries 5 say "Запускают образ так же, как alpine и hp-course/wiki, — по имени."
+  hint tries 5 say "Запускают образ так же, как alpine и wiki, — по имени."
 
 stage
-  say "Пусть сам образ hp-course/greeter здоровается не с миром, а с hashpass — по обычному docker run hp-course/greeter"
+  say "Пусть сам образ greeter здоровается не с миром, а с hashpass — по обычному docker run greeter"
   solve:
     sed -i 's/name="world"/name="hashpass"/' "$HP_WORKDIR/greeter/greet.sh"
-    docker build -t hp-course/greeter "$HP_WORKDIR/greeter"
-    docker run --rm hp-course/greeter
+    docker build -t greeter "$HP_WORKDIR/greeter"
+    docker run --rm greeter
   accept cmd "docker run" ok
   accept output "Hello, hashpass"
-  check live docker run --rm hp-course/greeter | grep -q "Hello, hashpass"
+  check live docker run --rm greeter | grep -q "Hello, hashpass"
   neutral ls cat pwd cd
   on pass say "Тот же Dockerfile на любой машине соберёт тот же образ — поэтому его и кладут в репозиторий рядом с кодом."
   hint output "Hello, world" read rebuild.md
   hint output "executable file not found" say "После имени образа docker ждёт команду — её он выполнит вместо CMD. Программы hashpass в контейнере нет. С кем здороваться, решает greet.sh внутри образа."
-  hint output "Hello, hashpass" say "Так ты подменил команду на один запуск, а сам образ по-прежнему здоровается с миром — проверь: docker run hp-course/greeter. Меняй программу, из которой собран образ."
+  hint output "Hello, hashpass" say "Так ты подменил команду на один запуск, а сам образ по-прежнему здоровается с миром — проверь: docker run greeter. Меняй программу, из которой собран образ."
   hint tries 5 say "Кто именно здоровается — написано в greet.sh."
 
 stage
-  say "Удали учебный образ hp-course/greeter"
-  solve docker rmi hp-course/greeter
-  check live docker image ls -q >/dev/null && ! docker image inspect hp-course/greeter >/dev/null 2>&1
-  hint output "conflict" say "У образа мог остаться остановленный контейнер. docker ps -a --filter ancestor=hp-course/greeter покажет его имя. Сначала удали свой учебный контейнер через docker rm."
+  say "Удали учебный образ greeter"
+  solve docker rmi greeter
+  check live docker image ls -q >/dev/null && ! docker image inspect greeter >/dev/null 2>&1
+  hint output "conflict" say "У образа мог остаться остановленный контейнер. docker ps -a --filter ancestor=greeter покажет его имя. Сначала удали свой учебный контейнер через docker rm."
 
 exec finale

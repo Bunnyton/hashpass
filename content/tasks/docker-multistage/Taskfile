@@ -1,4 +1,4 @@
-# docker-multistage — многоступенчатая сборка: ./recipes собирается в образ hp-course/site 67 МБ
+# docker-multistage — многоступенчатая сборка: ./recipes собирается в образ site 67 МБ
 # (инструменты генератора ~60 МБ остаются в образе) → переписать Dockerfile на две ступени
 # (доза multistage.md при входе): образ < 10 МБ, без /opt/tools, все 321 страница на месте
 # → запустить сайт и открыть в браузере. Сборка в консоли идёт без сети: FROM busybox
@@ -22,34 +22,34 @@ say "Сайт рецептов «Пельменя» в ./recipes собирае�
 read brief.md
 
 stage
-  say "Собери из ./recipes образ hp-course/site и узнай, сколько он весит"
+  say "Собери из ./recipes образ site и узнай, сколько он весит"
   solve:
-    docker build -t hp-course/site "$HP_WORKDIR/recipes"
-    docker images hp-course/site
+    docker build -t site "$HP_WORKDIR/recipes"
+    docker images site
   accept cmd "docker images" ok
   accept cmd "docker image ls" ok
-  accept output "(?m)^hp-course/site(:latest)?\s"
-  check live docker image inspect hp-course/site
+  accept output "(?m)^site(:latest)?\s"
+  check live docker image inspect site
   neutral ls cat pwd cd
   on pass say "Больше 60 МБ. Посмотрим, какой шаг сборки занял столько места."
-  hint output "Unable to find image" say "Образ hp-course/site ещё не собран: его собирают из Dockerfile, как greeter и shop."
+  hint output "Unable to find image" say "Образ site ещё не собран: его собирают из Dockerfile, как greeter и shop."
   hint tries 5 say "Сначала docker build -t с именем, потом список образов — в нём есть размер."
 
 stage
-  say "Покажи историю слоёв образа hp-course/site и найди самый тяжёлый шаг сборки"
-  solve docker history hp-course/site
-  accept cmd "docker history hp-course/site" ok
-  accept cmd "docker image history hp-course/site" ok
-  accept cmd "docker history hp-course/site:latest" ok
-  accept cmd "docker image history hp-course/site:latest" ok
+  say "Покажи историю слоёв образа site и найди самый тяжёлый шаг сборки"
+  solve docker history site
+  accept cmd "docker history site" ok
+  accept cmd "docker image history site" ok
+  accept cmd "docker history site:latest" ok
+  accept cmd "docker image history site:latest" ok
   neutral ls cat pwd cd
   on pass say "Самый тяжёлый слой создал install-tools.sh. Готовые страницы занимают меньше мегабайта."
 
 stage
-  say "Переделай Dockerfile так, чтобы образ hp-course/site весил меньше 10 МБ — а сайт в нём остался целиком"
+  say "Переделай Dockerfile так, чтобы образ site весил меньше 10 МБ — а сайт в нём остался целиком"
   solve:
     printf '%s\n' 'FROM busybox AS build' 'COPY install-tools.sh /src/' 'RUN sh /src/install-tools.sh' 'COPY . /src' 'RUN sh /src/generate.sh' 'FROM busybox' 'COPY --from=build /www /www' 'EXPOSE 80' 'CMD ["httpd", "-f", "-p", "80", "-h", "/www"]' > "$HP_WORKDIR/recipes/Dockerfile"
-    docker build -t hp-course/site "$HP_WORKDIR/recipes"
+    docker build -t site "$HP_WORKDIR/recipes"
   accept cmd "docker build" ok
   check live sh "$HP_WORKDIR/.hp-checks/check-site.sh"
   neutral ls cat pwd cd vim vi nano
@@ -57,13 +57,13 @@ stage
   on pass say "Ступеней может быть сколько угодно: отдельно тесты, отдельно сборка, а в итог — только результат. docker build --target build соберёт одну мастерскую."
   hint output "нет инструментов генератора" say "Генератору нужны инструменты — на той ступени, где он запускается. Что в ней есть?"
   hint output "failed to compute cache key" say "COPY --from берёт файлы из ступени. Есть ли в ней такой путь — и правильно ли названа ступень?"
-  hint output "Successfully tagged" say "Если hp-course/site уже меньше 10 МБ, проверь, есть ли в нём /www/index.html. Генератор создаёт /www на первой ступени. После второго FROM перенеси этот каталог в /www командой COPY --from и пересобери hp-course/site."
-  hint tries 5 say "docker images hp-course/site: сколько теперь? Если почти столько же — что в образе осталось от инструментов? docker history hp-course/site."
+  hint output "Successfully tagged" say "Если site уже меньше 10 МБ, проверь, есть ли в нём /www/index.html. Генератор создаёт /www на первой ступени. После второго FROM перенеси этот каталог в /www командой COPY --from и пересобери site."
+  hint tries 5 say "docker images site: сколько теперь? Если почти столько же — что в образе осталось от инструментов? docker history site."
   hint tries 10 say "rm в последнем RUN не уменьшает образ: слой с инструментами лежит ниже. Нужна ступень, на которую инструменты не попадают вовсе."
 
 stage
   say "Запусти похудевший сайт рецептов в фоне под именем hp-recipes и открой его в браузере"
-  solve docker run -d --name hp-recipes -p 8083:80 hp-course/site
+  solve docker run -d --name hp-recipes -p 8083:80 site
   check live docker port hp-recipes 80/tcp | sed 's/.*://' | while read p; do curl -fs "http://127.0.0.1:$p/"; done | grep -q "Рецепты «Пельменя»"
   neutral ls cat pwd cd
   on pass say "Тот же сайт, та же команда запуска — а скачивать в тринадцать раз меньше."
@@ -71,10 +71,10 @@ stage
   hint tries 5 say "Сайт в контейнере слушает 80-й порт. Как опубликовать его наружу, ты делал с вики."
 
 stage
-  say "Удали учебный контейнер hp-recipes и собранный образ hp-course/site"
+  say "Удали учебный контейнер hp-recipes и собранный образ site"
   solve:
     docker rm -fv hp-recipes
-    docker rmi hp-course/site
-  check live docker image ls -q >/dev/null && ! docker container inspect hp-recipes >/dev/null 2>&1 && ! docker image inspect hp-course/site >/dev/null 2>&1
+    docker rmi site
+  check live docker image ls -q >/dev/null && ! docker container inspect hp-recipes >/dev/null 2>&1 && ! docker image inspect site >/dev/null 2>&1
 
 exec finale

@@ -1,14 +1,14 @@
 # docker-db — временная база в контейнере: redis в фоне + ключ greeting (docker exec + redis-cli)
 # → удалить и запустить заново — ключа нет (доза volume.md, когда это увидено: данные жили в
 # слое контейнера и безымянном томе) → именованный том hp-cache-data для /data: ключ переживает
-# пересоздание. Образ hp-course/redis основан на redis:7-alpine и настроен на запись на диск после каждой
+# пересоздание. Образ redis основан на redis:7-alpine и настроен на запись на диск после каждой
 # команды (data/redis-src).
 
 image docker-db:1
 from docker-volume:1
 
 run rm -rf /home/student/blog
-copy data/redis-src /usr/local/share/hp-docker/build/redis
+copy data/redis-src /usr/local/share/hp-docker/build/redis:latest
 
 hidden hp
 
@@ -19,9 +19,9 @@ say "Сайту «Пельменя» нужна быстрая база для �
 read brief.md
 
 stage
-  say "Запусти hp-course/redis в фоне под именем hp-cache и сохрани в нём ключ greeting со значением «Привет из Пельменя»"
+  say "Запусти redis в фоне под именем hp-cache и сохрани в нём ключ greeting со значением «Привет из Пельменя»"
   solve:
-    docker run -d --name hp-cache hp-course/redis
+    docker run -d --name hp-cache redis
     sleep 2
     docker exec hp-cache redis-cli SET greeting "Привет из Пельменя"
   check live [ "$(docker exec hp-cache redis-cli GET greeting 2>/dev/null)" = "Привет из Пельменя" ]
@@ -36,7 +36,7 @@ stage
   say "Удали контейнер hp-cache, запусти его заново под тем же именем и проверь, на месте ли ключ"
   solve:
     docker rm -fv hp-cache
-    docker run -d --name hp-cache hp-course/redis
+    docker run -d --name hp-cache redis
     sleep 2
     docker exec hp-cache redis-cli GET greeting
   accept cmd "docker exec" ok
@@ -50,11 +50,11 @@ stage
   say "Сделай так, чтобы данные hp-cache хранились в томе hp-cache-data и ключ greeting переживал пересоздание контейнера"
   solve:
     docker rm -fv hp-cache
-    docker run -d --name hp-cache -v hp-cache-data:/data hp-course/redis
+    docker run -d --name hp-cache -v hp-cache-data:/data redis redis-server --appendonly yes --appendfsync always
     sleep 2
     docker exec hp-cache redis-cli SET greeting "Привет из Пельменя"
     docker rm -fv hp-cache
-    docker run -d --name hp-cache -v hp-cache-data:/data hp-course/redis
+    docker run -d --name hp-cache -v hp-cache-data:/data redis redis-server --appendonly yes --appendfsync always
   check live docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' hp-cache | grep -qx 'volume hp-cache-data /data' && [ "$(docker exec hp-cache redis-cli GET greeting 2>/dev/null)" = "Привет из Пельменя" ]
   neutral ls cat pwd cd
   on pass say "Контейнер теперь одноразовый, а данные — нет. Обновить redis до новой версии — это удалить контейнер и запустить новый образ с тем же томом."
@@ -63,12 +63,12 @@ stage
   hint tries 10 say "Том подключают тем же ключом -v, что и каталог машины, — только слева не путь, а имя."
 
 stage
-  say "Удали контейнер hp-cache, его том hp-cache-data и учебный образ hp-course/redis"
+  say "Удали контейнер hp-cache, его том hp-cache-data и учебный образ redis"
   solve:
     docker rm -fv hp-cache
     docker volume rm hp-cache-data
-    docker rmi hp-course/redis
-  check live docker image ls -q >/dev/null && ! docker container inspect hp-cache >/dev/null 2>&1 && ! docker volume inspect hp-cache-data >/dev/null 2>&1 && ! docker image inspect hp-course/redis >/dev/null 2>&1
+    docker rmi redis
+  check live docker image ls -q >/dev/null && ! docker container inspect hp-cache >/dev/null 2>&1 && ! docker volume inspect hp-cache-data >/dev/null 2>&1 && ! docker image inspect redis >/dev/null 2>&1
   on pass say "Том исчез только после отдельной команды удаления тома."
 
 exec finale

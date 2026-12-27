@@ -90,6 +90,7 @@ def prepare_host_lesson(rootfs: Path, directory: Path, lesson: str) -> dict[str,
     directory.mkdir(mode=0o700, parents=True)
     env = {**os.environ, "DOCKER_HOST": "unix:///var/run/docker.sock",
            "HP_WORKDIR": str(directory), "COMPOSE_PROJECT_NAME": f"hp-{directory.parent.name}"}
+    env["HP_LESSON_NAME"] = lesson
     for key in ("DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_DEFAULT_PLATFORM"):
         env.pop(key, None)
     home = rootfs / "home/student"
@@ -132,7 +133,7 @@ def _image_hints(assets: Path, directory: Path, env: dict[str, str], lesson: str
         build = (source / "Dockerfile").is_file()
         tag = f"hp-course/{name}" if build else name
         # A context named for the complete tag builds a plain local image.
-        plain = assets / "build" / f"{name}:latest"
+        plain = assets / "build" / (name if ":" in name else f"{name}:latest")
         if plain.is_dir():
             source, tag, build = plain, name, True
         if installed(tag):

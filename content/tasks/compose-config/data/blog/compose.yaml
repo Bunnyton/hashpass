@@ -1,6 +1,6 @@
 services:
   blog:
-    image: hp-course/blog
+    image: blog
     ports:
       - "8086:80"
     environment:

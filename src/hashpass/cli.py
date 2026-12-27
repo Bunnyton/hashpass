@@ -1371,6 +1371,26 @@ def _launch_task_console(session, host: HostLesson | None, port: int, extra: lis
                              sudo=session.meta.settings.sudo, grade_port=port, extra_args=extra)
 
 
+@contextlib.contextmanager
+def _task_exit_signals(stop: threading.Event) -> Iterator[None]:
+    """Let a closed terminal or SIGTERM unwind the task before the process exits."""
+    interrupted = False
+
+    def exit_task(signum: int, _frame: object) -> None:
+        nonlocal interrupted
+        if not interrupted and not stop.is_set():
+            interrupted = True
+            raise SystemExit(128 + signum)
+
+    with contextlib.ExitStack() as restore:
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                if signal.getsignal(sig) == signal.SIG_DFL:
+                    restore.callback(signal.signal, sig, signal.SIG_DFL)
+                    signal.signal(sig, exit_task)
+        yield
+
+
 def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR0913
               student_id: str = _DEFAULT_STUDENT,
               on_complete: Callable[[bool, list[dict[str, object]]], None] | None = None,
@@ -1398,43 +1418,44 @@ def _run_task(env: Home, ref: str, store: ImageStore, io: Io, *,  # noqa: PLR091
     lab = getattr(session, "lab", None)
     completed = False
     grader: threading.Thread | None = None
-    try:
-        extra = []
-        host = HostLesson.open(ref, session.student.rootfs, workdir / "lesson", store)
-        if host is not None:
-            session.host_check = host.check
-        port, grader = _grade_server(session, router, io.clock, stop, session.meta.readme, history,
-                                     sockets=lab.sockets if lab is not None else None)
-        if lab is not None:            # a lab: its other machines come up first (spec 2026-11-02)
-            machines.reap_orphans()
-            if (full := machines.no_room(extra=len(lab.nodes))) is not None:
-                raise RuntimeError(full)
-            io.write(f"\x1b[2m▸ поднимаю стенд: {', '.join(m.name for m in lab.lab.machines)}…\x1b[0m\n")
-            lab.start(port)
-            for name, url in lab.view_urls().items():     # `view` (spec 2026-11-05 §6)
-                io.write(f"\x1b[1m▸ просмотр {name}: {url}\x1b[0m — открой в браузере\n")
-            extra = lab.console_args()
-        # The whole interaction (greeting, per-command react/grade/hints/on_pass) runs live IN
-        # the console over the grade socket -- so nothing is printed before the boot, where the
-        # container's own boot output would scroll it away.
-        router.to(_sink_noop)
-        grader.start()
-        _launch_task_console(session, host, port, extra)
-        stop.set()
-        grader.join(timeout=_GRADER_JOIN)
-        router.to(io.write)                # final sweep on host stdout (any stage / voice bye at exit)
-        while _advance_and_announce(session, task_io):
-            pass
-        completed = current_stage(session.progress) is None   # every stage passed
-    finally:
-        stop.set()
-        if grader is not None and not grader.is_alive() and hasattr(grader, "close_listeners"):
-            grader.close_listeners()       # never started (a lab did not come up): its sockets
-        session.teardown()
-        # Overlay upper + lower stacks left on disk are ~1 GB per boot and mostly root-owned;
-        # without this every `hashpass run` leaks that much into `env.work/run/` and fills /home
-        # after a handful of tasks.
-        _reset_workdir(workdir)
+    with _task_exit_signals(stop):
+        try:
+            extra = []
+            host = HostLesson.open(ref, session.student.rootfs, workdir / "lesson", store)
+            if host is not None:
+                session.host_check = host.check
+            port, grader = _grade_server(session, router, io.clock, stop, session.meta.readme, history,
+                                         sockets=lab.sockets if lab is not None else None)
+            if lab is not None:            # a lab: its other machines come up first (spec 2026-11-02)
+                machines.reap_orphans()
+                if (full := machines.no_room(extra=len(lab.nodes))) is not None:
+                    raise RuntimeError(full)
+                io.write(f"\x1b[2m▸ поднимаю стенд: {', '.join(m.name for m in lab.lab.machines)}…\x1b[0m\n")
+                lab.start(port)
+                for name, url in lab.view_urls().items():     # `view` (spec 2026-11-05 §6)
+                    io.write(f"\x1b[1m▸ просмотр {name}: {url}\x1b[0m — открой в браузере\n")
+                extra = lab.console_args()
+            # The whole interaction (greeting, per-command react/grade/hints/on_pass) runs live IN
+            # the console over the grade socket -- so nothing is printed before the boot, where the
+            # container's own boot output would scroll it away.
+            router.to(_sink_noop)
+            grader.start()
+            _launch_task_console(session, host, port, extra)
+            stop.set()
+            grader.join(timeout=_GRADER_JOIN)
+            router.to(io.write)                # final sweep on host stdout (any stage / voice bye at exit)
+            while _advance_and_announce(session, task_io):
+                pass
+            completed = current_stage(session.progress) is None   # every stage passed
+        finally:
+            stop.set()
+            if grader is not None and not grader.is_alive() and hasattr(grader, "close_listeners"):
+                grader.close_listeners()       # never started (a lab did not come up): its sockets
+            session.teardown()
+            # Overlay upper + lower stacks left on disk are ~1 GB per boot and mostly root-owned;
+            # without this every `hashpass run` leaks that much into `env.work/run/` and fills /home
+            # after a handful of tasks.
+            _reset_workdir(workdir)
     if on_complete is not None:
         on_complete(completed, history)
     return 0

@@ -10,7 +10,7 @@ TASKS = Path(__file__).resolve().parents[2] / "content/tasks"
 BUILD = Path("/usr/local/share/hp-docker/build")
 NEEDED = {
     "docker-web": {"wiki"},
-    "docker-ports": {"wiki", "wiki-new"},
+    "docker-ports": {"wiki", "wiki:new"},
     "docker-volume": {"wiki"},
     "docker-db": {"redis"},
     "docker-layers": {"wiki"},

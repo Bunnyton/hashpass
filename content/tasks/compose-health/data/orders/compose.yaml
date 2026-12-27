@@ -1,7 +1,7 @@
 services:
   db:
-    image: hp-course/orders-db
+    image: orders-db
   app:
-    image: hp-course/orders-app
+    image: orders-app
     ports:
       - "8095:80"

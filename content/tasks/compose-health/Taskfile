@@ -8,8 +8,8 @@ image compose-health:1
 from docker-multistage:1
 
 run rm -rf /home/student/recipes
-copy data/orders-db-src /usr/local/share/hp-docker/build/orders-db
-copy data/orders-app-src /usr/local/share/hp-docker/build/orders-app
+copy data/orders-db-src /usr/local/share/hp-docker/build/orders-db:latest
+copy data/orders-app-src /usr/local/share/hp-docker/build/orders-app:latest
 # data: data/orders — руками
 copy data/orders /home/student/orders
 run chown -R student:student /home/student/orders
@@ -40,7 +40,7 @@ stage
   say "Сделай так, чтобы app запускался, только когда база действительно отвечает, — и заказы открылись на http://localhost:8095"
   solve:
     cd "$HP_WORKDIR/orders"
-    printf '%s\n' 'services:' '  db:' '    image: hp-course/orders-db' '    healthcheck:' '      test: ["CMD", "wget", "-qO-", "http://localhost/"]' '      interval: 2s' '      retries: 10' '  app:' '    image: hp-course/orders-app' '    ports:' '      - "8095:80"' '    depends_on:' '      db:' '        condition: service_healthy' > compose.yaml
+    printf '%s\n' 'services:' '  db:' '    image: orders-db' '    healthcheck:' '      test: ["CMD", "wget", "-qO-", "http://localhost/"]' '      interval: 2s' '      retries: 10' '  app:' '    image: orders-app' '    ports:' '      - "8095:80"' '    depends_on:' '      db:' '        condition: service_healthy' > compose.yaml
     docker compose up -d
   check live sh "$HP_WORKDIR/.hp-checks/orders" healthy
   neutral ls cat pwd cd vim vi nano
@@ -55,7 +55,7 @@ stage
   say "Если app однажды упадёт сам, пусть docker поднимет его снова — но не после того, как ты остановил его своими руками"
   solve:
     cd "$HP_WORKDIR/orders"
-    sed -i 's|^    image: hp-course/orders-app$|&\n    restart: unless-stopped|' compose.yaml
+    sed -i 's|^    image: orders-app$|&\n    restart: unless-stopped|' compose.yaml
     docker compose up -d
   check live sh "$HP_WORKDIR/.hp-checks/orders" restart
   neutral ls cat pwd cd vim vi nano
@@ -74,8 +74,8 @@ stage
   on pass say "Порты свободны, описание сервисов сохранилось в compose.yaml."
 
 stage
-  say "Удали учебные образы hp-course/orders-db и hp-course/orders-app"
-  solve docker rmi hp-course/orders-db hp-course/orders-app
-  check live docker image ls -q >/dev/null && ! docker image inspect hp-course/orders-db >/dev/null 2>&1 && ! docker image inspect hp-course/orders-app >/dev/null 2>&1
+  say "Удали учебные образы orders-db и orders-app"
+  solve docker rmi orders-db orders-app
+  check live docker image ls -q >/dev/null && ! docker image inspect orders-db >/dev/null 2>&1 && ! docker image inspect orders-app >/dev/null 2>&1
 
 exec finale

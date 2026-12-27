@@ -1,4 +1,4 @@
-# compose-config — настройка через compose: образа hp-course/blog нет — compose собирает его сам (build:,
+# compose-config — настройка через compose: образа blog нет — compose собирает его сам (build:,
 # доза build.md, когда compose полез за образом в реестр) → заголовок и порт из .env через
 # ${…} (доза env.md при входе) → пароль админки из secret.env через env_file, не переписывая
 # его в compose.yaml (доза envfile.md при входе).
@@ -21,10 +21,10 @@ say "Повар «Пельменя» завёл блог. В ./blog — Dockerfi
 read brief.md
 
 stage
-  say "Подними блог из ./blog на http://localhost:8086. Сохрани имя образа hp-course/blog и собери его через compose из Dockerfile рядом"
+  say "Подними блог из ./blog на http://localhost:8086. Сохрани имя образа blog и собери его через compose из Dockerfile рядом"
   solve:
     cd "$HP_WORKDIR/blog"
-    sed -i 's|^    image: hp-course/blog$|&\n    build: .|' compose.yaml
+    sed -i 's|^    image: blog$|&\n    build: .|' compose.yaml
     docker compose up -d --build
   check live sh "$HP_WORKDIR/.hp-checks/blog" built
   neutral ls cat pwd cd vim vi nano
@@ -32,7 +32,7 @@ stage
   hint output "pull access denied" read build.md
   hint output "registry-1.docker.io" read build.md
   hint output "yaml:" say "compose не понял файл: в YAML важны отступы — только пробелы, вложенность ровная."
-  hint tries 5 say "Что ответил docker compose up? Где он искал образ hp-course/blog?"
+  hint tries 5 say "Что ответил docker compose up? Где он искал образ blog?"
 
 stage
   say "Пусть заголовок блога и порт берутся из файла ./blog/.env: заголовок «Блог Пельменя», порт 8087. В compose.yaml их быть не должно"
@@ -71,8 +71,8 @@ stage
   on pass say "Порты свободны, описание сервисов сохранилось в compose.yaml."
 
 stage
-  say "Удали учебный образ hp-course/blog"
-  solve docker rmi hp-course/blog
-  check live docker image ls -q >/dev/null && ! docker image inspect hp-course/blog >/dev/null 2>&1
+  say "Удали учебный образ blog"
+  solve docker rmi blog
+  check live docker image ls -q >/dev/null && ! docker image inspect blog >/dev/null 2>&1
 
 exec finale
