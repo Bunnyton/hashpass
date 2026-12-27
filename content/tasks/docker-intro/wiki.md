@@ -15,3 +15,14 @@ tags: docker, контейнер, образ, maigret
 
 Вариант образа с тегом `web` запускает Maigret с интерфейсом для браузера.
 [Документация Maigret](https://github.com/soxoj/maigret#docker)
+
+## Разборы на видео
+
+- Почему установка одного проекта превращается в подбор совместимых версий
+  на каждом компьютере. [KodeKloud / freeCodeCamp, с 02:21](https://www.youtube.com/watch?v=fqMOX6JJhGo&t=141s)
+- Как меняется работа разработчика, когда приложение передают вместе с его
+  окружением. [TechWorld with Nana, с 01:58](https://www.youtube.com/watch?v=3c-iBn73dDE&t=118s)
+
+В примере с фотографиями программа использует старое имя настройки
+сглаживания `Image.ANTIALIAS`. Его удалили в Pillow 10.
+[Изменения в Pillow 10.0](https://pillow.readthedocs.io/en/stable/releasenotes/10.0.0.html#constants)
