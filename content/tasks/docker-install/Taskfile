@@ -4,20 +4,22 @@ from docker-tools:1
 copy data/docker-docs /home/student/docker-docs
 run mkdir -p /usr/local/share/hp-docker && touch /usr/local/share/hp-docker/guest-course
 
+hidden hp
 read brief.md
 
 stage
-  say "Вернись в терминал Debian задания и введи docker ps. Посмотри, какие контейнеры сейчас работают на хосте."
+  say "В терминале задания выполни docker ps."
   solve docker ps
   accept cmd "docker ps" ok
   check live docker version --format '{{range .Server.Components}}{{println .Name}}{{end}}' | grep -Fxq Engine
-  hint output "permission denied" say "В отдельном терминале хоста добавь свою учётную запись в группу командой sudo usermod -aG docker \"$USER\". Вернись в Debian задания и повтори docker ps."
-  hint output "Cannot connect to the Docker daemon" say "В отдельном терминале хоста включи службу Docker и запусти её командой sudo systemctl enable --now docker. Когда sudo docker run --rm hello-world выведет приветствие, добавь себя в группу командой sudo usermod -aG docker \"$USER\". Вернись в Debian и повтори docker ps."
-  on pass say "Движок хоста ответил клиенту из Debian задания."
+  hint output "permission denied" read connection.md
+  hint output "Cannot connect to the Docker daemon" read connection.md
 
 stage
-  say "В том же терминале Debian введи docker compose ls, чтобы увидеть запущенные проекты Compose. Даже пустой список содержит строку заголовков."
+  say "Теперь выполни docker compose ls."
   solve docker compose ls
   accept cmd "docker compose ls" ok
   check live docker compose ls
-  on pass say "Теперь из Debian видны и отдельные контейнеры хоста, и проекты Compose."
+  hint output "permission denied" read connection.md
+  hint output "Cannot connect to the Docker daemon" read connection.md
+  on pass say "Docker и Compose готовы к следующему заданию."
