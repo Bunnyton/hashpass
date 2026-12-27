@@ -57,7 +57,7 @@ tags: docker, dockerfile, слои, кэш, сборка
 4. Как только один слой новый, **все инструкции ниже** выполняются заново: они строились
    поверх старого.
 
-В Docker с BuildKit подробный вывод сборки виден с ключом `--progress=plain`.
+Смотреть удобно с `--progress=plain` — сборка печатается целиком, с выводом RUN.
 
 ## Пример: кофейня, которая долго собирается
 
@@ -68,9 +68,9 @@ tags: docker, dockerfile, слои, кэш, сборка
     RUN sh /app/install.sh
     CMD ["sh", "/app/main.sh"]
 
-Дописали строчку в меню и пересобрали. Ниже пример вывода с BuildKit:
+Дописали строчку в меню и пересобрали:
 
-    $ time docker build -t mytest-cafe .
+    $ time docker build --progress=plain -t mytest-cafe .
     #6 [2/3] COPY . /app
     #6 DONE 0.1s
     #7 [3/3] RUN sh /app/install.sh
