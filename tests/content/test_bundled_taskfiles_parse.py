@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from hashpass.lab.parse import load_labfile
+from hashpass.recipe.model import CopyStep
 from hashpass.recipe.parse import load_recipe
 from tests.content.recipes import is_task_dir, parse_task
 
@@ -51,11 +52,15 @@ def test_every_lab_machine_has_an_image_recipe(lab_dir: Path) -> None:
 
 
 def _collect_files(recipe) -> set[str]:
-    """Every hidden-layer file referenced by `read`/`apply`/bare `exec` in intro/outro and voice."""
+    """Source files referenced by the intro, outro and stage actions."""
     from hashpass.recipe.model import ApplyAction, ExecAction, ReadAction  # noqa: PLC0415
     out: set[str] = set()
+    copied = {step.dst: step.src for step in recipe.steps if isinstance(step, CopyStep)}
     def _grab(action: object) -> None:
-        if isinstance(action, (ReadAction, ApplyAction)):
+        if isinstance(action, ReadAction) and action.path in copied:
+            # A read can address the file at its destination in the built image.
+            out.add(copied[action.path])
+        elif isinstance(action, (ReadAction, ApplyAction)):
             out.add(action.path)
         elif isinstance(action, ExecAction) and len(action.value.split()) == 1:
             out.add(action.value)          # `exec <cmd args…>` is a shell command, not a file

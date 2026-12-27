@@ -1,6 +1,6 @@
 ---
 name: task-authoring
-description: Use when writing, rewriting or reviewing a hashpass task under content/tasks/<id>/ (Taskfile, brief.md, hp/finale), when adding or changing hints, stage messages, briefs or finales, or when asked how the Taskfile DSL (stage/solve/observe/hint/say/exec) works.
+description: Use when writing, rewriting or reviewing a hashpass task under content/tasks/ (Taskfile, brief.md, hp/finale), when adding or changing hints, stage messages, briefs or finales, or when asked how the Taskfile DSL (stage/solve/observe/hint/say/exec) works.
 ---
 
 # Авторинг заданий hashpass
@@ -68,7 +68,17 @@ description: Use when writing, rewriting or reviewing a hashpass task under cont
 Проверка перед коммитом: прочитай бриф и спроси «что из этого студенту нужно для ПЕРВОЙ попытки?»
 Всё остальное — в дозы по ходу.
 
+### Инструкция в окне терминала
 
+Для инструкции при входе поставь `read brief.md` перед первым `stage`. Для материала отдельного
+шага используй `on enter read <файл>`. HashPass оформит Markdown и предложит продолжить, когда
+страница заполнит окно. При расчёте высоты он учитывает переносы строк по ширине терминала.
+Студент может перечитать материал командой `readme`. У `show file` даже при `pager on` длинный
+файл выводится целиком.
+
+Дели инструкцию по действиям. Строка `---` между разделами задаёт смысловую границу.
+Длинные команды переноси по правилам оболочки. Для многострочного блока укажи, откуда его
+можно скопировать целиком. Широкую справочную таблицу удобнее оставить в wiki.
 
 ## Как думает автор (по Karpathy guidelines)
 
@@ -755,7 +765,10 @@ expression`, `No such file or directory`, `Permission denied`, `Operation not pe
    `from` должен быть собран раньше).
 5. Живая проверка `expect`-ом по реальной консоли (`hashpass run <id>:1`) — все пункты из
    раздела «Логика задания»: предпосылка до решения, цель не достигнута заранее, лестница
-   подсказок, зачёт и видимое последствие, линт. Без этого прогона «работает» не говорить
+   подсказок, зачёт и видимое последствие, линт. Для длинного брифа открой задание в небольшом
+   терминале (например, 64×18) и в обычном окне. На входе и при `readme` проверь, что до Enter
+   видна только текущая страница, строка продолжения помещается в окно, а после последней страницы
+   видны цель и приглашение оболочки. Без этого прогона «работает» не говорить
    (memory `verify-with-expect-before-delivery`).
 6. Один коммит на задачу/пачку. На пул (`hashpass push`) — только по явной просьбе; перевыпуск
    **той же версии** пул по умолчанию пропускает (HEAD-дедуп) — `--force` или новая версия.
