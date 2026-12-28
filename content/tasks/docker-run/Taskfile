@@ -35,7 +35,7 @@ stage
 
 stage
   say "Найди hp-alpine среди контейнеров, которые ты уже запускал"
-  on enter say "docker ps показывает работающие контейнеры. Ключ -a включает в список и остановленные. Найди имя hp-alpine и посмотри на его статус."
+  on enter say "docker ps показывает работающие контейнеры. Ключ -a включает в список и остановленные. Найди hp-alpine в колонке NAMES. В той же строке IMAGE покажет alpine — образ, из которого ты его создал. В колонке STATUS будет Exited: команда закончилась, контейнер сохранился."
   solve docker ps -a
   accept cmd "docker ps"
   accept cmd "docker container ls"

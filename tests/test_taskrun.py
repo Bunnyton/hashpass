@@ -504,6 +504,22 @@ def test_paginate_fills_the_real_screen_and_counts_wrapped_lines():
 
 
 @pytest.mark.tier1
+@pytest.mark.parametrize(("source", "expected"), [
+    ("# One\ntext\n## Two", ["\nOne\ntext\n\nTwo"]),
+    ("text\n\n### Two", ["text\n\nTwo"]),
+    ("text\n---\n# Two", ["text", "\nTwo"]),
+    ("1\n2\n3\n4\n##### Two", ["1\n2\n3\n4", "\nTwo"]),
+    ("text\n```sh\n# comment\n```", ["text\n    # comment"]),
+])
+def test_paged_markdown_leaves_space_before_headings(source, expected):
+    from hashpass.markdown import render_markdown  # noqa: PLC0415
+    from hashpass.taskrun import _ANSI, _paginate  # noqa: PLC0415
+
+    pages = _paginate(render_markdown(source), height=5, width=62)
+    assert [_ANSI.sub("", page) for page in pages] == expected
+
+
+@pytest.mark.tier1
 def test_read_pause_can_skip_the_rest(tmp_path):
     """At a page break the reader may answer «q»: the rest is shown at once, no more pauses."""
     from hashpass.recipe.model import ReadAction  # noqa: PLC0415

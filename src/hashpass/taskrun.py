@@ -22,7 +22,7 @@ from hashpass.key import local_key
 from hashpass.lab.config import NODES_DIR, find_lab
 from hashpass.lab.mask import masked
 from hashpass.lab.runtime import LabRuntime, grade_dir
-from hashpass.markdown import render_markdown
+from hashpass.markdown import HEADING_STYLES, render_markdown
 from hashpass.paths import absolutize, looks_like_path, resolve_path
 from hashpass.play import capture_candidate
 from hashpass.progress import current_stage, mark_passed_local, new_progress
@@ -136,7 +136,7 @@ def _elapsed(start_ts: str, now_ts: str) -> float:
         return 0.0
 
 
-_PAGE_RESERVE = 3       # rows kept free under a page: the «далее» line and the prompt
+_PAGE_RESERVE = 2       # leave room for the «далее» line and the prompt
 _PAGE_MIN = 8
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -217,9 +217,15 @@ def _paginate(text: str, height: int | None = None, width: int | None = None) ->
         used = 0
         for ln in lines:
             need = max(1, -(-len(_ANSI.sub("", ln)) // width))
-            if page and used + need > height:
+            heading = ln.startswith(HEADING_STYLES)
+            spacer = heading and (not page or bool(page[-1].strip()))
+            if page and used + need + spacer > height:
                 pages.append("\n".join(page))
                 page, used = [], 0
+                spacer = heading
+            if spacer:
+                page.append("")
+                used += 1
             page.append(ln)
             used += need
         if page:

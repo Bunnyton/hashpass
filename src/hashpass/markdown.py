@@ -15,6 +15,7 @@ _CYAN = "\x1b[36m"
 _GREEN = "\x1b[32m"
 _YELLOW = "\x1b[33m"
 _RESET = "\x1b[0m"
+HEADING_STYLES = (_CYAN + _BOLD + _UNDER, _GREEN + _BOLD + _UNDER)
 _H2 = 2   # heading level at/above which the brighter colour is used
 
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
@@ -58,8 +59,8 @@ def render_markdown(text: str) -> str:
         heading = re.match(r"^(#{1,6})\s+(.*)$", line)
         if heading:
             level = len(heading.group(1))
-            colour = _CYAN if level <= _H2 else _GREEN
-            out.append(colour + _BOLD + _UNDER + heading.group(2).strip() + _RESET)
+            style = HEADING_STYLES[0] if level <= _H2 else HEADING_STYLES[1]
+            out.append(style + heading.group(2).strip() + _RESET)
             continue
         bullet = re.match(r"^(\s*)[-*]\s+(.*)$", line)
         if bullet:
