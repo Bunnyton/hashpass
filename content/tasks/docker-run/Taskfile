@@ -34,7 +34,8 @@ stage
   hint tries 10 say "Сначала образ, потом команда — она выполнится внутри контейнера. Какой файл в /etc описывает систему?"
 
 stage
-  say "Найди контейнеры, которые ты уже запускал"
+  say "Найди hp-alpine среди контейнеров, которые ты уже запускал"
+  on enter say "docker ps показывает работающие контейнеры. Ключ -a включает в список и остановленные. Найди имя hp-alpine и посмотри на его статус."
   solve docker ps -a
   accept cmd "docker ps"
   accept cmd "docker container ls"
@@ -46,6 +47,7 @@ stage
 
 stage
   say "Удали свой остановленный контейнер hp-alpine"
+  on enter say "docker rm удаляет контейнер по имени. Имя возьми из последней колонки списка. Образ Alpine останется на диске для следующего запуска."
   solve docker rm hp-alpine
   accept cmd "docker rm"
   accept cmd "docker container rm"
